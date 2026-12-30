@@ -137,6 +137,8 @@ function convert(cam: string, mic: string) {
 }
 
 test('a 30-second take arrives complete and converts', async () => {
+  // Left over from a session that is gone. It must not hold up this one.
+  await context.addInitScript(() => localStorage.setItem('running', JSON.stringify(['s_gone/takes/t_gone'])))
   const page = await openPage()
   const take = await record(page)
   await page.waitForTimeout(30 * SECONDS)
@@ -205,7 +207,8 @@ test('an unplugged camera shows on the page, and the wake lock comes back after 
   await expect(page.locator('#state')).toContainText('NOT RECORDING PROPERLY')
   await page.waitForTimeout(5 * SECONDS)
   await stop(page, take)
-  const { cam, mic } = await fetchTake(take)
+  const { manifest, cam, mic } = await fetchTake(take)
+  expect(manifest.status).toBe('partial')
   expect([cam.track.interrupted, mic.track.interrupted]).toEqual([true, false])
   expect(mic.track.chunks.length).toBeGreaterThan(cam.track.chunks.length)
   await expect.poll(locks).toEqual([true, true])

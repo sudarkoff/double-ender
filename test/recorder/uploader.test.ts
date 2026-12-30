@@ -167,12 +167,40 @@ test('401 pauses both lanes with one alert, and resume() carries on', async () =
   await record({ trackId: 'cam', kind: 'cam' }, 1)
   await settle()
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(alerts).toEqual([{ type: 'auth' }])
+  expect(alerts).toEqual([{ type: 'auth', sessionId: 's1' }])
   const before = calls.length
   allowed = true
   uploader.resume()
   await settle()
   expect(calls.slice(before).sort()).toEqual(['put cam 0', 'put mic 0', 'register cam', 'register mic'])
+})
+
+test('401 for one session leaves the others uploading', async () => {
+  const { uploader, calls, alerts, record } = await setup((c) => (c.includes('old') ? 'auth' : 'sent'))
+  uploader.finish(await record({ trackId: 'old', sessionId: 'old' }))
+  uploader.finish(await record({ trackId: 'new', sessionId: 'new' }))
+  await settle()
+  expect(alerts).toEqual([{ type: 'auth', sessionId: 'old' }])
+  expect(calls).toEqual(['register old', 'register new', 'put new 0', 'put new 1', 'complete new 1'])
+})
+
+test('a refused chunk is skipped and kept, and the take is not declared done', async () => {
+  const { uploader, store, calls, alerts, takesDone, record } = await setup((c) => (/put a [01]/.test(c) ? 'refused' : 'sent'))
+  uploader.finish(await record({ trackId: 'a' }, 3))
+  await settle()
+  expect(calls).toEqual(['register a', 'put a 0', 'put a 1', 'put a 2', 'complete a 2'])
+  expect(alerts).toEqual([{ type: 'refused', trackId: 'a' }])
+  expect((await store.chunks('a')).map((c) => c.sent)).toEqual([false, false, true])
+  expect(takesDone).toEqual([])
+})
+
+test('a refused track stops, and later ones go on', async () => {
+  const { uploader, calls, alerts, record } = await setup((c) => (c === 'register a' ? 'refused' : 'sent'))
+  uploader.finish(await record({ trackId: 'a' }))
+  uploader.finish(await record({ trackId: 'b' }))
+  await settle()
+  expect(alerts).toEqual([{ type: 'refused', trackId: 'a' }])
+  expect(calls).toEqual(['register a', 'register b', 'put b 0', 'put b 1', 'complete b 1'])
 })
 
 test('409 stops that track only and keeps its bytes', async () => {

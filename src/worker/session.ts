@@ -10,7 +10,8 @@ export interface Caller {
 export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 }
 export type Answer<T = object> = ({ ok: true } & T) | Refusal
 
-const LATE_CHUNKS_MS = 10_000
+/** Changes that come after the manifest are gathered for this long. A failed write is tried again after it too. */
+const REWRITE_MS = 10_000
 const SECOND_SWEEP_MS = 10 * 60_000
 /** About 110 hours of recording. It bounds the work a wrong number can cause. */
 const MAX_SEQ = 100_000
@@ -23,7 +24,7 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS takes (
     id TEXT PRIMARY KEY, record_pressed_at_ms INTEGER NOT NULL, stopped_at_ms INTEGER, finished INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL DEFAULT 0, written TEXT, dirty INTEGER NOT NULL DEFAULT 0
+    revision INTEGER NOT NULL DEFAULT 0, written TEXT, changes INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS take_people (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));
   CREATE TABLE IF NOT EXISTS tracks (
@@ -44,6 +45,9 @@ type TakeRow = {
   finished: number
   revision: number
   written: string | null
+  /** Counts what happened to the take. The manifest is up to date when "handled" has caught up. */
+  changes: number
+  handled: number
 }
 type TrackRow = {
   id: string
@@ -106,17 +110,20 @@ export class Session extends DurableObject<Env> {
     if (!session.ok) return session
     if (!this.#takeRow(takeId)) return refuse(404)
     this.#sql.exec('UPDATE takes SET stopped_at_ms = ? WHERE id = ? AND stopped_at_ms IS NULL', Date.now(), takeId)
+    this.#changed(takeId)
     await this.#updateManifest(takeId)
     return OK
   }
 
-  /** Settles for what has arrived, in every take that has been stopped. */
+  /** Settles for what has arrived, in every take that has been stopped. Again, it retries manifests that failed. */
   async finish(): Promise<Answer> {
     const session = this.#session()
     if (!session.ok) return session
-    const takes = this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE stopped_at_ms IS NOT NULL AND finished = 0').toArray()
+    const query = 'SELECT id FROM takes WHERE stopped_at_ms IS NOT NULL AND (finished = 0 OR handled < changes)'
+    const takes = this.#sql.exec<{ id: string }>(query).toArray()
     for (const { id } of takes) {
       this.#sql.exec('UPDATE takes SET finished = 1 WHERE id = ?', id)
+      this.#changed(id)
       await this.#updateManifest(id)
     }
     return OK
@@ -133,10 +140,12 @@ export class Session extends DurableObject<Env> {
     // The end is only ever set by completeTrack, so a late repeat can't reopen a track.
     this.#sql.exec(
       `INSERT INTO tracks (id, take_id, participant_id, kind, mime_type, started_at_ms, settings) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET mime_type = excluded.mime_type, started_at_ms = excluded.started_at_ms, settings = excluded.settings`,
+       ON CONFLICT (id) DO UPDATE SET mime_type = excluded.mime_type, 
+         started_at_ms = coalesce(excluded.started_at_ms, started_at_ms), settings = excluded.settings`,
       t.trackId, t.takeId, who.participantId, t.kind, t.mimeType, t.startedAtMs, JSON.stringify(t.settings),
     )
     this.#sql.exec('INSERT OR IGNORE INTO take_people VALUES (?, ?)', t.takeId, who.participantId)
+    if (!existing) await this.#changedLate(t.takeId)
     return OK
   }
 
@@ -169,8 +178,7 @@ export class Session extends DurableObject<Env> {
     const stored = this.#storedHash(trackId, c.seq)
     if (stored !== undefined) return stored === c.sha256 ? OK : refuse(409)
     this.#sql.exec('INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?)', trackId, c.seq, c.bytes, c.sha256, c.startMs, c.endMs)
-    // A chunk that arrives after the manifest changes it. Several are gathered into one rewrite.
-    if ((this.#takeRow(track.row.take_id)?.revision ?? 0) > 0) await this.#rewriteLater(track.row.take_id)
+    await this.#changedLate(track.row.take_id)
     return OK
   }
 
@@ -180,31 +188,37 @@ export class Session extends DurableObject<Env> {
     if (!track.ok) return track
     if (!isSeq(t.lastSeq, -1) || t.ended === null) return refuse(400)
     this.#sql.exec('UPDATE tracks SET ended = ?, last_seq = max(last_seq, ?) WHERE id = ?', t.ended, t.lastSeq, t.trackId)
+    this.#changed(track.row.take_id)
     await this.#updateManifest(track.row.take_id)
     return OK
   }
 
-  /** Deletes the session's files for good. */
+  /** Deletes the session's files for good. It can be called again if it failed. */
   async remove(): Promise<Answer> {
     const session = this.#session()
-    if (!session.ok) return session.status === 410 ? OK : session
+    if (!session.ok && session.status !== 410) return session
     this.#sql.exec('UPDATE session SET deleted = 1')
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.
     await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
-    await this.#enqueue(() => this.#sweep(session.sessionId))
+    await this.#enqueue(() => this.#sweep())
     return OK
   }
 
   override async alarm(): Promise<void> {
     const session = this.#session()
     if (!session.ok) {
-      const row = this.#sql.exec<{ id: string }>('SELECT id FROM session').toArray()[0]
-      if (row) await this.#enqueue(() => this.#sweep(row.id))
+      if (session.status !== 410) return
+      try {
+        await this.#enqueue(() => this.#sweep())
+      } catch (error) {
+        // Cloudflare gives up on an alarm that keeps failing, so a new one is set instead.
+        console.error(error)
+        await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
+      }
       return
     }
-    // If a write fails, the error makes Cloudflare run the alarm again.
-    for (const { id } of this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE dirty = 1').toArray()) {
-      await this.#enqueue(() => this.#writeManifest(session.sessionId, id))
+    for (const { id } of this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE handled < changes').toArray()) {
+      await this.#updateManifest(id)
     }
   }
 
@@ -259,29 +273,46 @@ export class Session extends DurableObject<Env> {
       await this.#enqueue(() => this.#writeManifest(session.sessionId, takeId))
     } catch (error) {
       console.error(error)
-      await this.#rewriteLater(takeId)
+      await this.#rewriteLater()
     }
   }
 
-  async #rewriteLater(takeId: string): Promise<void> {
-    this.#sql.exec('UPDATE takes SET dirty = 1 WHERE id = ?', takeId)
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + LATE_CHUNKS_MS)
+  #changed(takeId: string): void {
+    this.#sql.exec('UPDATE takes SET changes = changes + 1 WHERE id = ?', takeId)
+  }
+
+  /** For changes that matter only to a take that already has a manifest. */
+  async #changedLate(takeId: string): Promise<void> {
+    this.#changed(takeId)
+    if ((this.#takeRow(takeId)?.revision ?? 0) > 0) await this.#rewriteLater()
+  }
+
+  async #rewriteLater(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + REWRITE_MS)
   }
 
   async #writeManifest(sessionId: string, takeId: string): Promise<void> {
     const row = this.#takeRow(takeId)
     if (!this.#session().ok || !row) return
-    this.#sql.exec('UPDATE takes SET dirty = 0 WHERE id = ?', takeId)
+    // Only the changes seen here are handled. Those that come during the write need another.
+    const handled = () => this.#sql.exec('UPDATE takes SET handled = ? WHERE id = ?', row.changes, takeId)
     const take = this.#load(sessionId, row)
-    const status = takeStatus(take)
-    if (status === 'waiting') return
-    const revision = row.revision + 1
+    let status = takeStatus(take)
+    if (status === 'waiting') {
+      if (row.revision === 0) return void handled()
+      // More is on its way, so the manifest that is out there must not go on saying "complete".
+      status = 'partial'
+    }
     const content = await sha256(JSON.stringify(buildManifest(take, status, 0)))
-    if (content === row.written) return
+    if (content === row.written) return void handled()
+    // Taken before the write, so that two different manifests never share a number.
+    const revision = row.revision + 1
+    this.#sql.exec('UPDATE takes SET revision = ? WHERE id = ?', revision, takeId)
     await this.env.BUCKET.put(manifestKey(take), JSON.stringify(buildManifest(take, status, revision), null, 2), {
       httpMetadata: { contentType: 'application/json' },
     })
-    this.#sql.exec('UPDATE takes SET revision = ?, written = ? WHERE id = ?', revision, content, takeId)
+    this.#sql.exec('UPDATE takes SET written = ? WHERE id = ?', content, takeId)
+    handled()
   }
 
   #load(sessionId: string, row: TakeRow): Take {
@@ -327,7 +358,8 @@ export class Session extends DurableObject<Env> {
     }
   }
 
-  async #sweep(sessionId: string): Promise<void> {
+  async #sweep(): Promise<void> {
+    const sessionId = this.#sql.exec<{ id: string }>('SELECT id FROM session').one().id
     const takes = this.#sql.exec<TakeRow>('SELECT * FROM takes').toArray()
     const manifests = takes.map((row) => manifestKey(this.#load(sessionId, row)))
     if (manifests.length > 0) await this.env.BUCKET.delete(manifests)

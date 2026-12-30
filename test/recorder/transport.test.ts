@@ -17,7 +17,7 @@ function setup(answer: () => Promise<Response>) {
 const status = (code: number) => async () => new Response('', { status: code })
 
 test.each([
-  [200, 'sent'], [400, 'retry'], [401, 'auth'], [403, 'auth'], [409, 'conflict'], [410, 'gone'], [429, 'retry'], [500, 'retry'],
+  [200, 'sent'], [400, 'refused'], [404, 'refused'], [413, 'refused'], [408, 'retry'], [401, 'auth'], [403, 'auth'], [409, 'conflict'], [410, 'gone'], [429, 'retry'], [500, 'retry'],
 ])('HTTP %i means %s', async (code, result) => {
   const { transport } = setup(status(code))
   expect(await transport.register(track())).toBe(result)
@@ -42,4 +42,15 @@ test('a chunk is sent to its address with its details', async () => {
       Authorization: 'Bearer secret of s1', 'X-Sha256': 'ab', 'X-Start-Ms': '1', 'X-End-Ms': '2',
     },
   })
+})
+
+test('without a secret for the session nothing is sent', async () => {
+  const requests: string[] = []
+  const transport = httpTransport({
+    base: '',
+    secret: () => undefined,
+    fetch: async (url) => (requests.push(String(url)), new Response('')),
+  })
+  expect(await transport.register(track())).toBe('auth')
+  expect(requests).toEqual([])
 })

@@ -61,6 +61,17 @@ export function missingSeqs(track: StoredTrack): number[] {
   return missing
 }
 
+/** False when a camera or microphone stopped for good before the take did. A later track makes up for an earlier one. */
+const keptGoing = (tracks: StoredTrack[]) =>
+  tracks.every(
+    (t) =>
+      t.ended === 'stopped' ||
+      tracks.some(
+        (later) =>
+          later.participantId === t.participantId && later.kind === t.kind && (later.startedAtMs ?? 0) > (t.startedAtMs ?? 0),
+      ),
+  )
+
 /** False for a track whose browser died before its first chunk. */
 const hasContent = (t: StoredTrack) => t.ended === null || t.chunks.length > 0 || t.lastSeq >= 0 || t.reportedSeq >= 0
 
@@ -72,7 +83,7 @@ export function takeStatus(take: Take): TakeStatus {
   // A browser reports a track ended only after sending all it has, so what is missing then is lost.
   const settled = take.stoppedAtMs !== null && everyoneIsIn && tracks.every((t) => t.ended !== null)
   if (!settled) return take.finished ? 'partial' : 'waiting'
-  return tracks.every((t) => missingSeqs(t).length === 0) ? 'complete' : 'partial'
+  return keptGoing(tracks) && tracks.every((t) => missingSeqs(t).length === 0) ? 'complete' : 'partial'
 }
 
 export function buildManifest(take: Take, status: Exclude<TakeStatus, 'waiting'>, revision: number) {

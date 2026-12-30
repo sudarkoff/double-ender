@@ -27,7 +27,7 @@ export interface ChunkMeta {
   sent: boolean
 }
 
-export type UploadResult = 'sent' | 'retry' | 'auth' | 'conflict' | 'gone'
+export type UploadResult = 'sent' | 'retry' | 'auth' | 'conflict' | 'refused' | 'gone'
 
 export interface Transport {
   register(track: TrackRecord): Promise<UploadResult>
@@ -36,8 +36,8 @@ export interface Transport {
 }
 
 export type Alert =
-  | { type: 'stall' | 'interrupted' | 'disk-full' | 'write-failed' | 'read-failed' | 'cam-dropped' | 'conflict'; trackId: string }
-  | { type: 'auth' }
+  | { type: 'stall' | 'interrupted' | 'disk-full' | 'write-failed' | 'read-failed' | 'cam-dropped' | 'conflict' | 'refused'; trackId: string }
+  | { type: 'auth'; sessionId: string }
 
 /** Returns the server's time in ms. */
 export type Clock = () => number

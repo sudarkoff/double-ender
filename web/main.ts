@@ -28,7 +28,8 @@ const ALERTS: Record<Alert['type'], string> = {
   'read-failed': 'A saved chunk could not be read. Reload this page when you are not recording',
   'cam-dropped': 'Too much is waiting in memory, so video stopped and sound goes on',
   conflict: 'The server has different bytes for this track',
-  auth: 'The server refused this browser. Uploads are on hold',
+  refused: 'The server refused part of this track. The copy on this computer is kept',
+  auth: 'This browser may not upload to an earlier or current session, so its files stay on this computer',
 }
 
 token.value = localStorage.getItem('token') ?? ''
@@ -46,7 +47,7 @@ const saveRunning = () => localStorage.setItem('running', JSON.stringify([...run
 
 async function host<T>(path: string, method = 'POST'): Promise<T> {
   const response = await fetch(`/host/api/sessions${path}`, { method, headers: { Authorization: `Bearer ${token.value}` } })
-  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+  if (!response.ok) throw Object.assign(new Error(`${response.status} ${await response.text()}`), { status: response.status })
   return response.json() as Promise<T>
 }
 
@@ -59,17 +60,23 @@ async function newSession(): Promise<Membership> {
 }
 
 /** Tells the server about every stopped take, and keeps trying while offline. */
+let stopTimer: ReturnType<typeof setTimeout> | undefined
 async function reportStops() {
+  clearTimeout(stopTimer)
   for (const take of [...running]) {
     try {
       await host(`/${take}/stop`)
       running.delete(take)
-      saveRunning()
     } catch (error) {
-      log(`Could not report Stop yet: ${error}`)
-      setTimeout(reportStops, 3000)
-      return
+      // The session is gone, so there is nothing left to stop.
+      if ([404, 410].includes((error as { status?: number }).status ?? 0)) running.delete(take)
+      else {
+        log(`Could not report Stop yet: ${error}`)
+        clearTimeout(stopTimer)
+        stopTimer = setTimeout(reportStops, 3000)
+      }
     }
+    saveRunning()
   }
 }
 
@@ -78,13 +85,13 @@ const recorder = new Recorder({
   store,
   transport: httpTransport({
     base: '',
-    secret: (sessionId) => memberships.find((m) => m.sessionId === sessionId)?.secret ?? '',
+    secret: (sessionId) => memberships.find((m) => m.sessionId === sessionId)?.secret,
   }),
   clock: localClock(),
   locks: navigator.locks,
   onSeq: (trackId, seq) => log(`chunk ${seq} of ${trackId.slice(0, 8)}`),
   onAlert: (alert) => {
-    log(`ALERT ${ALERTS[alert.type]}${'trackId' in alert ? ` (${alert.trackId.slice(0, 8)})` : ''}`)
+    log(`ALERT ${ALERTS[alert.type]} (${('trackId' in alert ? alert.trackId : alert.sessionId).slice(0, 8)})`)
     if (alert.type === 'interrupted') setState('NOT RECORDING PROPERLY: a camera or microphone stopped. Press Stop, then Record')
   },
   onTakeDone: (sessionId, takeId) => {
@@ -175,6 +182,7 @@ function setRecording(on: boolean) {
   record.disabled = on
   stop.disabled = !on
   camera.disabled = microphone.disabled = on
+  for (const id of ['new-session', 'finish', 'delete']) get<HTMLButtonElement>(id).disabled = on
 }
 
 record.onclick = run(async () => {

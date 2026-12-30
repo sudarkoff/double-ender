@@ -192,3 +192,102 @@ test('records survive the object being evicted', async () => {
   for (const t of [mic, cam]) await ok(session.completeTrack(host, done(t, 0)))
   expect(await manifests()).toMatchObject([{ status: 'complete' }])
 })
+
+type Bucket = Pick<R2Bucket, 'put' | 'delete' | 'list'>
+/** Replaces some of the bucket's methods inside the session object, until it is called again. */
+const breakBucket = (change: (real: Bucket, instance: Session) => Partial<Record<keyof Bucket, unknown>>) =>
+  runInDurableObject(session, (instance) => {
+    const inside = instance as unknown as { env: { BUCKET: Bucket }; real?: Bucket }
+    const r = (inside.real ??= inside.env.BUCKET)
+    const real: Bucket = { put: r.put.bind(r), delete: r.delete.bind(r), list: r.list.bind(r) }
+    inside.env = { ...inside.env, BUCKET: { ...real, ...change(real, instance) } as Bucket }
+  })
+const down = () => Promise.reject(new Error('R2 is down'))
+const noPut = () => ({ put: down })
+const working = () => ({})
+
+/** Both tracks have one chunk and have ended, but Stop has not been pressed. */
+async function readyToStop() {
+  const all = await recording()
+  for (const t of [all.mic, all.cam]) {
+    await ok(session.recordChunk(all.host, t.trackId, chunk(0)))
+    await ok(session.completeTrack(all.host, done(t, 0)))
+  }
+  return all
+}
+
+test('a manifest gets written however many times R2 fails', async () => {
+  const { takeId } = await readyToStop()
+  await breakBucket(noPut)
+  await ok(session.stopTake(takeId))
+  for (let i = 0; i < 3; i++) expect(await runDurableObjectAlarm(session)).toBe(true)
+  expect(await manifests()).toEqual([])
+  await breakBucket(working)
+  expect(await runDurableObjectAlarm(session)).toBe(true)
+  expect(await manifests()).toMatchObject([{ status: 'complete' }])
+})
+
+test('Finish retries a manifest that could not be written', async () => {
+  await breakBucket(noPut)
+  await partial()
+  await breakBucket(working)
+  await ok(session.finish())
+  expect(await manifests()).toMatchObject([{ status: 'partial' }])
+})
+
+test('a track that starts after the manifest makes it partial until it is in', async () => {
+  const { host, takeId, mic } = await readyToStop()
+  await ok(session.stopTake(takeId))
+  expect(await manifests()).toMatchObject([{ status: 'complete', revision: 1 }])
+  const second = { ...mic, trackId: 'mic2', startedAtMs: 9 }
+  await ok(session.registerTrack(host, second))
+  expect(await runDurableObjectAlarm(session)).toBe(true)
+  expect(await manifests()).toMatchObject([{ status: 'partial', revision: 2 }])
+  await ok(session.recordChunk(host, 'mic2', chunk(0)))
+  await ok(session.completeTrack(host, done(second, 0)))
+  expect(await manifests()).toMatchObject([{ status: 'complete', revision: 3 }])
+})
+
+test('a chunk that arrives while the manifest is being written gets into the next one', async () => {
+  const { host } = await partial()
+  let arrived: Promise<unknown> | undefined
+  await breakBucket((real, instance) => ({
+    put: async (...args: Parameters<Bucket['put']>) => {
+      await (arrived ??= instance.recordChunk(host, 'mic', chunk(2)))
+      return real.put(...args)
+    },
+  }))
+  await ok(session.recordChunk(host, 'mic', chunk(1)))
+  expect(await runDurableObjectAlarm(session)).toBe(true)
+  expect(await runDurableObjectAlarm(session)).toBe(true)
+  const [manifest] = await manifests()
+  const written = (manifest?.tracks as { id: string; chunks: unknown[] }[]).find((t) => t.id === 'mic')
+  expect(written?.chunks).toHaveLength(3)
+})
+
+test('deleting again, or waiting, finishes a deletion that failed', async () => {
+  for (const finishIt of [() => session.remove(), () => runDurableObjectAlarm(session)]) {
+    sessionId = `s_${crypto.randomUUID()}`
+    session = env.SESSIONS.getByName(sessionId)
+    await session.create(sessionId)
+    await partial()
+    await env.BUCKET.put(`rec/${sessionId}/t/p/tr/0`, 'x')
+    await breakBucket(() => ({ delete: down }))
+    // Called from inside, because an error that crosses over is also reported as unhandled.
+    const attempt = () => runInDurableObject(session, (s) => s.remove().then(() => 'deleted', () => 'failed'))
+    expect([await attempt(), await attempt()]).toEqual(['failed', 'failed'])
+    expect(await runDurableObjectAlarm(session)).toBe(true)
+    await breakBucket(working)
+    await finishIt()
+    expect(await manifests()).toEqual([])
+    expect((await env.BUCKET.list({ prefix: `rec/${sessionId}/` })).objects).toEqual([])
+  }
+})
+
+test('registering again without a start time keeps the first one', async () => {
+  const { host, takeId, mic } = await readyToStop()
+  await ok(session.registerTrack(host, { ...mic, startedAtMs: null }))
+  await ok(session.stopTake(takeId))
+  const [manifest] = await manifests()
+  expect(manifest?.tracks).toContainEqual(expect.objectContaining({ id: 'mic', startedAtMs: 5 }))
+})

@@ -52,6 +52,14 @@ test('Finish on a full take is complete, and on an unfinished track partial', ()
   expect(takeStatus({ ...withLast(track('b', 'mic', { ended: null })), finished: true })).toBe('partial')
 })
 
+test('a take is partial when someone\'s last camera or mic track was cut off', () => {
+  const cut = track('b', 'mic', { id: 'cut', ended: 'interrupted', startedAtMs: 5 })
+  const resumed = track('b', 'mic', { startedAtMs: 9 })
+  expect(takeStatus(withLast(cut))).toBe('partial')
+  expect(takeStatus(withLast(resumed, cut))).toBe('complete')
+  expect(takeStatus(withLast(resumed, { ...cut, startedAtMs: 10 }))).toBe('partial')
+})
+
 test('a track that died before its first chunk is ignored', () => {
   const empty = { ended: 'interrupted', reportedSeq: -1, lastSeq: -1, chunks: [] } as const
   const full = withLast(track('b', 'mic'), track('b', 'mic', { ...empty, chunks: [], id: 'empty' }))

@@ -40,6 +40,7 @@ interface TrackState {
   /** A chunk's bytes are gone, so the local copy is kept. */
   incomplete: boolean
   readAlerted: boolean
+  refusedAlerted: boolean
 }
 
 interface Lane {
@@ -70,7 +71,8 @@ export class Uploader {
   readonly #lanes: Record<Kind, Lane> = { mic: lane(), cam: lane() }
   readonly #tracks = new Map<string, TrackState>()
   readonly #takesDone = new Set<string>()
-  #paused = false
+  /** Sessions whose server doesn't accept this browser. */
+  readonly #paused = new Set<string>()
   #idle: (() => void)[] = []
 
   constructor(options: UploaderOptions) {
@@ -117,7 +119,7 @@ export class Uploader {
 
   /** Carries on after an 'auth' alert. */
   resume(): void {
-    this.#paused = false
+    this.#paused.clear()
     this.#retryNow()
   }
 
@@ -145,6 +147,7 @@ export class Uploader {
         stopped: false,
         incomplete: false,
         readAlerted: false,
+        refusedAlerted: false,
       }
       this.#tracks.set(track.trackId, state)
     }
@@ -162,7 +165,7 @@ export class Uploader {
 
   #pump(kind: Kind): void {
     const lane = this.#lanes[kind]
-    while (!this.#paused && !lane.held && !lane.timer && lane.active < (lane.slow ? 1 : lane.parallel)) {
+    while (!lane.held && !lane.timer && lane.active < (lane.slow ? 1 : lane.parallel)) {
       const next = this.#next(kind)
       if (!next) return
       lane.active++
@@ -172,7 +175,7 @@ export class Uploader {
 
   /** Picks the next request: chunks held in memory first, then oldest first, then unreadable ones. */
   #next(kind: Kind): Next | undefined {
-    const tracks = this.#live().filter((t) => t.track.kind === kind)
+    const tracks = this.#live().filter((t) => t.track.kind === kind && !this.#paused.has(t.track.sessionId))
     const pick = (wanted: (item: Item) => boolean) => {
       for (const state of tracks) {
         const item = state.items.find((i) => !i.busy && wanted(i))
@@ -272,13 +275,13 @@ export class Uploader {
     }
     clearTimeout(timer)
     release()
-    if (!state.stopped) await this.#handle(result, lane, kind, state)
+    if (!state.stopped) await this.#handle(result, lane, kind, state, item)
     lane.active--
     this.#pump(kind)
     this.#checkIdle()
   }
 
-  async #handle(result: UploadResult, lane: Lane, kind: Kind, state: TrackState): Promise<void> {
+  async #handle(result: UploadResult, lane: Lane, kind: Kind, state: TrackState, item?: Item): Promise<void> {
     switch (result) {
       case 'sent':
         lane.failures = 0
@@ -295,8 +298,17 @@ export class Uploader {
         break
       }
       case 'auth':
-        if (!this.#paused) this.#o.onAlert({ type: 'auth' })
-        this.#paused = true
+        if (!this.#paused.has(state.track.sessionId)) this.#o.onAlert({ type: 'auth', sessionId: state.track.sessionId })
+        this.#paused.add(state.track.sessionId)
+        break
+      case 'refused':
+        // Asking again won't help. A chunk is skipped but stays on disk, and the server lists it as missing.
+        if (item) {
+          state.items.splice(state.items.indexOf(item), 1)
+          state.incomplete = true
+        } else state.stopped = true
+        if (!state.refusedAlerted) this.#o.onAlert({ type: 'refused', trackId: state.track.trackId })
+        state.refusedAlerted = true
         break
       case 'conflict':
         state.stopped = true
