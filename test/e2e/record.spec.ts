@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { type BrowserContext, chromium, expect, type Page, test } from '@playwright/test'
 import type { ChunkMeta, TrackRecord } from '../../src/recorder/types.ts'
 
-const URL = 'http://localhost:8799'
-const TOKEN = 'e2e-token'
+const URL = process.env.E2E_URL ?? 'http://localhost:8799'
+const TOKEN = process.env.E2E_TOKEN ?? 'e2e-token'
 const SECONDS = 1000
 
 let context: BrowserContext
