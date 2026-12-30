@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "double-ender",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  // Serves the page built by `npm run build`.
+  "assets": { "directory": "dist" },
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "double-ender-recordings" }],
+  "observability": { "enabled": true }
+}

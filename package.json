@@ -12,7 +12,7 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@cloudflare/vitest-plugin": "1.13.2",
     "@cloudflare/workers-types": "5.20261227.1",
     "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
