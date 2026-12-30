@@ -1,6 +1,8 @@
 // The minimal upload API for build step 1. It has one shared token and no sessions.
 // Plan 2 replaces everything here except the chunk route and its headers.
 
+export { Session } from './session.ts'
+
 interface Env {
   BUCKET: R2Bucket
   /** A secret. Without it every request is refused. */
