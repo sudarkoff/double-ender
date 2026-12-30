@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto'
+import { mkdir, open, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { AwsClient } from 'aws4fetch'
+
+const HELP = `Downloads finished takes from double-ender's bucket.
+
+  tools/fetch-take                    List the takes that are ready
+  tools/fetch-take KEY --out FOLDER   Download one, for example ready/2026-12-30_s_1_t_1.json
+
+It checks every chunk against its hash and joins each track into one file, named
+{role}-{name}_{kind}_{number}. The number counts a person's recordings of that kind
+in the order they started. manifest.json is saved beside them.
+
+Run "npm install" once first. These settings are needed:
+  R2_ENDPOINT            https://ACCOUNT_ID.r2.cloudflarestorage.com
+  R2_BUCKET              The bucket's name
+  R2_ACCESS_KEY_ID       An R2 token with Object Read only access to that bucket
+  R2_SECRET_ACCESS_KEY
+
+Exit codes: 0 fine (missing chunks are listed), 1 damaged or failed, 2 wrong usage.`
+
+function fail(code, message) {
+  console.error(message)
+  process.exit(code)
+}
+
+let args
+try {
+  args = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean' } } })
+} catch (error) {
+  fail(2, error.message)
+}
+if (args.values.help) {
+  console.log(HELP)
+  process.exit(0)
+}
+const { R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY } = process.env
+if (!R2_ENDPOINT || !R2_BUCKET || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY)
+  fail(2, 'Set R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. See --help.')
+const [key] = args.positionals
+const { out } = args.values
+if (key && !out) fail(2, 'Say where to put the files with --out FOLDER.')
+
+// The client retries server errors by itself.
+const client = new AwsClient({ accessKeyId: R2_ACCESS_KEY_ID, secretAccessKey: R2_SECRET_ACCESS_KEY, service: 's3', region: 'auto' })
+const base = `${R2_ENDPOINT.replace(/\/$/, '')}/${R2_BUCKET}`
+
+async function get(path, attempts = 4) {
+  for (let attempt = 1; ; attempt++) {
+    let response
+    try {
+      response = await client.fetch(`${base}${path}`)
+      if (response.ok) return Buffer.from(await response.arrayBuffer())
+    } catch (error) {
+      if (attempt === attempts) throw error
+      await new Promise((resolve) => setTimeout(resolve, 1000 * attempt))
+      continue
+    }
+    throw new Error(`The bucket answered ${response.status} for ${path}`)
+  }
+}
+const getObject = (objectKey) => get(`/${objectKey.split('/').map(encodeURIComponent).join('/')}`)
+
+const unescapeXml = (text) =>
+  text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[name])
+
+async function listTakes() {
+  let token
+  do {
+    const query = new URLSearchParams({ 'list-type': '2', prefix: 'ready/', ...(token && { 'continuation-token': token }) })
+    const xml = (await get(`?${query}`)).toString()
+    for (const [, found] of xml.matchAll(/<Key>(.*?)<\/Key>/g)) {
+      const { status, revision, participants } = JSON.parse(await getObject(unescapeXml(found)))
+      console.log(`${unescapeXml(found)}  ${status}  revision ${revision}  ${participants.map((p) => p.name).join(', ')}`)
+    }
+    token = /<NextContinuationToken>(.*?)<\/NextContinuationToken>/.exec(xml)?.[1]
+    token &&= unescapeXml(token)
+  } while (token)
+}
+
+const safe = (text) => text.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'unnamed'
+
+async function getChunk(track, chunk) {
+  const chunkKey = track.prefix + String(chunk.seq).padStart(8, '0')
+  for (let attempt = 1; ; attempt++) {
+    const bytes = await getObject(chunkKey)
+    const matches = createHash('sha256').update(bytes).digest('hex') === chunk.sha256
+    if (matches || attempt === 2) return { bytes, matches }
+  }
+}
+
+async function fetchTake() {
+  const text = await getObject(key)
+  const manifest = JSON.parse(text)
+  if (manifest.schema !== 1) throw new Error(`This tool doesn't know manifest schema ${manifest.schema}`)
+  // These become part of file names, so nothing in the manifest may choose where we write.
+  if (!manifest.tracks.every((t) => t.kind === 'cam' || t.kind === 'mic')) throw new Error('Invalid track in the manifest')
+  await mkdir(out, { recursive: true })
+  await writeFile(join(out, 'manifest.json'), text)
+  console.log(`${manifest.status}, revision ${manifest.revision}`)
+
+  let damaged = 0
+  const counts = {}
+  for (const track of [...manifest.tracks].sort((a, b) => (a.startedAtMs ?? 0) - (b.startedAtMs ?? 0))) {
+    const person = manifest.participants.find((p) => p.id === track.participantId)
+    // People who share a name share the numbering, so their files never collide.
+    const label = `${safe(person?.role ?? 'unknown')}-${safe(person?.name ?? '')}_${track.kind}`
+    // Mac file names ignore case, so "Sam" and "sam" count together.
+    const number = (counts[label.toLowerCase()] ?? 0) + 1
+    counts[label.toLowerCase()] = number
+    const name = `${label}_${number}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
+    const file = await open(join(out, name), 'w')
+    try {
+      for (const chunk of [...track.chunks].sort((a, b) => a.seq - b.seq)) {
+        const { bytes, matches } = await getChunk(track, chunk)
+        if (!matches) {
+          damaged++
+          console.error(`${name}: chunk ${chunk.seq} does not match its hash`)
+        }
+        await file.write(bytes)
+      }
+    } finally {
+      await file.close()
+    }
+    const ending = track.interrupted ? ', interrupted' : ''
+    console.log(`${name}: track ${track.id}, ${track.chunks.length} chunks${ending}, missing: ${track.missingSeqs.join(', ') || 'none'}`)
+  }
+  if (damaged) process.exitCode = 1
+}
+
+try {
+  await (key ? fetchTake() : listTakes())
+} catch (error) {
+  fail(1, error.message)
+}
