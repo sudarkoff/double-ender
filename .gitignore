@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+takes/
+test-results/
+.superpowers/
+.claude/
