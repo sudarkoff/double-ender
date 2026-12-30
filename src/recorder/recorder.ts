@@ -1,10 +1,14 @@
 import { Capture } from './capture.ts'
 import { pickMimeType } from './mime.ts'
 import type { Store } from './store.ts'
+import { TimeoutError, withTimeout } from './timeout.ts'
 import type { Alert, ChunkMeta, Clock, Kind, TrackRecord, Transport } from './types.ts'
 import { Uploader } from './uploader.ts'
 
 const MEMORY_CAP = 200 * 1024 * 1024
+const DISK_TIMEOUT_MS = 10_000
+/** Once the disk has failed to answer, waiting long for every chunk would only build a queue. */
+const STUCK_TIMEOUT_MS = 1000
 
 /** The lock a page holds while one of its tracks may still change. */
 export const lockName = (trackId: string) => `double-ender:${trackId}`
@@ -33,10 +37,18 @@ export class Recorder {
   readonly #o: RecorderOptions
   #captures: Partial<Record<Kind, Capture>> = {}
   #alerted = new Set<Alert['type']>()
+  #diskIsStuck = false
+  /** Chunks recorded but not yet saved or handed to the uploader, with their sizes. */
+  readonly #saving = new Map<string, number>()
 
   constructor(options: RecorderOptions) {
     this.#o = options
     this.uploader = new Uploader(options)
+  }
+
+  /** Chunks and reports that have not reached the server yet. */
+  get pending(): number {
+    return this.uploader.pending + this.#saving.size
   }
 
   async start(ids: TakeIds, media: MediaStream): Promise<void> {
@@ -45,12 +57,17 @@ export class Recorder {
     const cam = this.#prepare('cam', ids, media)
     const mic = this.#prepare('mic', ids, new MediaStream(media.getAudioTracks()))
     this.#captures = { cam: cam.capture, mic: mic.capture }
-    for (const { track } of [cam, mic]) {
+    for (const { track, save } of [cam, mic]) {
       await this.#lock(track.trackId)
-      await this.#save(track.trackId, () => this.#o.store.putTrack({ ...track }))
+      await save()
     }
-    mic.capture.start()
-    cam.capture.start()
+    try {
+      mic.capture.start()
+      cam.capture.start()
+    } catch (error) {
+      await this.stop()
+      throw error
+    }
   }
 
   /** Resolves when every chunk is saved. Uploads may still be going on. */
@@ -59,7 +76,7 @@ export class Recorder {
     this.uploader.setCamParallel(3)
   }
 
-  #prepare(kind: Kind, ids: TakeIds, stream: MediaStream): { track: TrackRecord; capture: Capture } {
+  #prepare(kind: Kind, ids: TakeIds, stream: MediaStream) {
     const track: TrackRecord = {
       ...ids,
       trackId: crypto.randomUUID(),
@@ -70,9 +87,20 @@ export class Recorder {
       ended: null,
       settings: Object.fromEntries(stream.getTracks().map((t) => [t.kind, t.getSettings()])),
     }
+    // While the record can't be written, each chunk tries to take it along.
+    let saved = false
+    const save = async () => {
+      saved = !(await this.#write(() => this.#o.store.putTrack({ ...track })))
+    }
     const update = (patch: Partial<TrackRecord>) => {
       Object.assign(track, patch)
-      return this.#save(track.trackId, () => this.#o.store.patchTrack(track.trackId, patch))
+      return save()
+    }
+    const saveChunk = async (chunk: ChunkMeta, bytes: ArrayBuffer) => {
+      const record = saved ? undefined : { ...track }
+      const failure = await this.#write(() => this.#o.store.putChunk(chunk, bytes, record))
+      if (!failure) saved = true
+      return failure
     }
     const capture = new Capture({
       track,
@@ -83,15 +111,18 @@ export class Recorder {
         await update({ startedAtMs, mimeType })
         this.uploader.add(track)
       },
-      onSeq: (seq) => this.#o.onSeq(track.trackId, seq),
-      onChunk: (chunk, bytes) => this.#onChunk(track, chunk, bytes),
+      onSeq: (seq, size) => {
+        this.#saving.set(`${track.trackId}/${seq}`, size)
+        this.#o.onSeq(track.trackId, seq)
+      },
+      onChunk: async (chunk, bytes) => this.#onChunk(track, chunk, bytes, await saveChunk(chunk, bytes)),
       onEnd: async (ended, lastSeq) => {
         await update({ ended, lastSeq })
         this.uploader.finish(track)
       },
       onAlert: this.#o.onAlert,
     })
-    return { track, capture }
+    return { track, capture, save }
   }
 
   /** Resolves once the lock is held. It is released when the page goes away. */
@@ -108,46 +139,40 @@ export class Recorder {
     })
   }
 
-  /** Recording goes on even if its record can't be written. */
-  async #save(trackId: string, write: () => Promise<void>): Promise<void> {
-    try {
-      await write()
-    } catch (error) {
-      console.error(error)
-      this.#alertOnce({ type: 'write-failed', trackId })
-    }
-  }
-
   #alertOnce(alert: Alert): void {
     if (this.#alerted.has(alert.type)) return
     this.#alerted.add(alert.type)
     this.#o.onAlert(alert)
   }
 
-  async #onChunk(track: TrackRecord, chunk: ChunkMeta, bytes: ArrayBuffer): Promise<void> {
-    const failure = await this.#putChunk(chunk, bytes)
+  #onChunk(track: TrackRecord, chunk: ChunkMeta, bytes: ArrayBuffer, failure?: 'disk-full' | 'write-failed'): void {
+    this.#saving.delete(`${track.trackId}/${chunk.seq}`)
     if (!failure) return this.uploader.enqueue(track, chunk)
     this.#alertOnce({ type: failure, trackId: track.trackId })
     this.uploader.enqueue(track, chunk, bytes)
-    if (this.uploader.memoryBytes > MEMORY_CAP && !this.#alerted.has('cam-dropped')) {
+    const waiting = [...this.#saving.values()].reduce((sum, size) => sum + size, 0)
+    if (this.uploader.memoryBytes + waiting > MEMORY_CAP && !this.#alerted.has('cam-dropped')) {
       this.#alertOnce({ type: 'cam-dropped', trackId: track.trackId })
       // Not awaited: this may be running inside cam's own queue.
       void this.#captures.cam?.stop()
     }
   }
 
-  /** Writes a chunk, deleting sent ones to make room. Returns what went wrong, if anything. */
-  async #putChunk(chunk: ChunkMeta, bytes: ArrayBuffer): Promise<'disk-full' | 'write-failed' | undefined> {
+  /** Writes to disk, deleting sent chunks to make room. Returns what went wrong, if anything. */
+  async #write(write: () => Promise<void>): Promise<'disk-full' | 'write-failed' | undefined> {
+    const limit = <T>(work: Promise<T>) => withTimeout(work, this.#diskIsStuck ? STUCK_TIMEOUT_MS : DISK_TIMEOUT_MS)
     for (;;) {
       try {
-        await this.#o.store.putChunk(chunk, bytes)
+        await limit(write())
+        this.#diskIsStuck = false
         return undefined
       } catch (error) {
         if (!isDiskFull(error)) {
           console.error(error)
+          this.#diskIsStuck = error instanceof TimeoutError
           return 'write-failed'
         }
-        const freed = await this.#o.store.freeOldestSent().catch(() => 0)
+        const freed = await limit(this.#o.store.freeOldestSent()).catch(() => 0)
         if (freed === 0) return 'disk-full'
       }
     }

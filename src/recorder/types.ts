@@ -36,7 +36,7 @@ export interface Transport {
 }
 
 export type Alert =
-  | { type: 'stall' | 'interrupted' | 'disk-full' | 'write-failed' | 'cam-dropped' | 'conflict'; trackId: string }
+  | { type: 'stall' | 'interrupted' | 'disk-full' | 'write-failed' | 'read-failed' | 'cam-dropped' | 'conflict'; trackId: string }
   | { type: 'auth' }
 
 /** Returns the server's time in ms. */

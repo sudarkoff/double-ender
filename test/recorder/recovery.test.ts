@@ -94,12 +94,33 @@ test('saveCopy writes the chunks in order and closes the file', async () => {
   expect(file.state()).toBe('closed')
 })
 
-test('saveCopy names the first missing chunk and drops the file', async () => {
+test('saveCopy leaves out missing chunks and says which', async () => {
   const { store, save } = await setup()
-  await save({ ended: 'stopped', lastSeq: 3 }, ['a', 'b', 'c'], 1)
-  const missingTail = sink()
-  await expect(saveCopy(store, 'tr1', missingTail.out)).rejects.toThrow('Chunk 3 is not on this computer')
-  expect(missingTail.state()).toBe('aborted')
+  await save({ ended: 'stopped', lastSeq: 4 }, ['a', 'b', 'c', 'd'], 1)
   await store.freeOldestSent()
-  await expect(saveCopy(store, 'tr1', sink().out)).rejects.toThrow('Chunk 0 is not on this computer')
+  const read = store.bytes.bind(store)
+  store.bytes = async (trackId, seq) => (seq === 2 ? Promise.reject(new Error('unreadable')) : read(trackId, seq))
+  const file = sink()
+  expect(await saveCopy(store, 'tr1', file.out)).toEqual([0, 2, 4])
+  expect(file.written).toEqual(['b', 'd'])
+  expect(file.state()).toBe('closed')
+})
+
+test('a full disk does not stop recovery', async () => {
+  const { store, calls, save, run } = await setup()
+  await save({ ended: null }, ['a', 'b'], 1)
+  store.patchTrack = () => Promise.reject(new DOMException('full', 'QuotaExceededError'))
+  expect(await run()).toEqual([track({ ended: 'interrupted', lastSeq: 1 })])
+  expect(calls).toEqual(['put tr1 1', 'complete tr1 interrupted 1'])
+})
+
+test('one unreadable track does not stop the others', async () => {
+  const { store, calls, save, run } = await setup()
+  await save({ trackId: 'a', takeId: 'ta', ended: null }, ['x'])
+  await save({ trackId: 'b', takeId: 'tb', ended: null }, ['y'])
+  const chunks = store.chunks.bind(store)
+  store.chunks = async (id) => (id === 'a' ? Promise.reject(new Error('unreadable')) : chunks(id))
+  await run()
+  expect(calls).toEqual(['put b 0', 'complete b interrupted 0'])
+  expect((await store.tracks()).find((t) => t.trackId === 'a')?.ended).toBeNull()
 })

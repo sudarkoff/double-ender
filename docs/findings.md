@@ -25,6 +25,10 @@ These are automated 15 to 30-second recordings against a local Worker. No real c
 
 **Automated tests can't use a microphone on a Mac without permission.** Even Chrome's fake one waits for macOS, so the tests use a tone made in the page.
 
+**Three uploads at once can stall a slow line.** The spec sends three video chunks at a time after Stop and gives each 120 seconds. Below about 0.6 Mbps none of them finishes, and all three start over forever. The uploader now drops to one at a time after a timeout and gives that chunk longer.
+
+**The clock may pause during sleep on a Mac.** `performance.now()` might stop while the computer sleeps, which would hide the gap and shift later times. The recorder now compares it with the wall clock. This was not tested on a sleeping Mac.
+
 ## Still to measure
 
 Real camera bitrate and frame rate, sync over 60 minutes, Windows, Edge, two channels from the Vocaster, and importing into Resolve.

@@ -169,6 +169,15 @@ test('a long gap the timer missed, such as sleep, still alerts', async () => {
   expect(alerts).toEqual([{ type: 'stall', trackId: 'tr1' }])
 })
 
+test('a sleep that pauses both the timer and the clock still alerts', async () => {
+  const wall = { now: 0 }
+  const { recorder, alerts } = setup('cam', { wallClock: () => wall.now })
+  recorder.begin()
+  wall.now = 60_000
+  recorder.data('a')
+  expect(alerts).toEqual([{ type: 'stall', trackId: 'tr1' }])
+})
+
 test('no stall alert after the end', async () => {
   const { capture, recorder, alerts } = setup()
   recorder.begin()

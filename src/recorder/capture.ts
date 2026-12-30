@@ -14,10 +14,12 @@ export interface CaptureOptions {
   track: TrackRecord
   stream: MediaStream
   clock: Clock
+  /** Keeps going through sleep, unlike `clock` on some systems. */
+  wallClock?: Clock
   makeRecorder(stream: MediaStream, options: MediaRecorderOptions): MediaRecorder
   onStart(startedAtMs: number, mimeType: string): Promise<void>
   /** Called as soon as a chunk exists, before it is hashed or saved. */
-  onSeq(seq: number): void
+  onSeq(seq: number, size: number): void
   /** Called for one chunk at a time, in order. */
   onChunk(chunk: ChunkMeta, bytes: ArrayBuffer): Promise<void>
   onEnd(ended: Exclude<Ended, null>, lastSeq: number): Promise<void>
@@ -37,6 +39,9 @@ export class Capture {
   #queue: Promise<void> = Promise.resolve()
   #lastSeq = -1
   #lastEndMs = 0
+  #lastWallMs = 0
+  #started = false
+  #finished = false
   #stopping = false
   #stalled = false
   #timer: ReturnType<typeof setTimeout> | undefined
@@ -64,7 +69,9 @@ export class Capture {
 
   start(): void {
     this.#lastEndMs = this.#o.clock()
+    this.#lastWallMs = this.#wall()
     this.#recorder.start(SLICE_MS)
+    this.#started = true
     this.#arm()
   }
 
@@ -73,8 +80,14 @@ export class Capture {
     if (this.#recorder.state !== 'inactive') {
       this.#stopping = true
       this.#recorder.stop()
+    } else if (!this.#started) {
+      this.#onStop()
     }
     return this.#ended.promise
+  }
+
+  #wall(): number {
+    return (this.#o.wallClock ?? Date.now)()
   }
 
   #enqueue(step: () => Promise<void>): void {
@@ -109,9 +122,12 @@ export class Capture {
     const startMs = this.#lastEndMs
     const endMs = this.#o.clock()
     this.#lastEndMs = endMs
-    if (endMs - startMs > STALL_MS && !this.#stalled) this.#alert('stall')
+    const wallMs = this.#wall()
+    const gapMs = Math.max(endMs - startMs, wallMs - this.#lastWallMs)
+    this.#lastWallMs = wallMs
+    if (gapMs > STALL_MS && !this.#stalled) this.#alert('stall')
     this.#arm()
-    this.#o.onSeq(seq)
+    this.#o.onSeq(seq, blob.size)
     this.#enqueue(async () => {
       const bytes = await blob.arrayBuffer()
       const { trackId } = this.#o.track
@@ -121,6 +137,8 @@ export class Capture {
   }
 
   #onStop(): void {
+    if (this.#finished) return
+    this.#finished = true
     clearTimeout(this.#timer)
     const ended = this.#stopping ? 'stopped' : 'interrupted'
     if (ended === 'interrupted') this.#alert('interrupted')

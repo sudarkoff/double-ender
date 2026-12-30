@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/recorder", "web", "test/recorder", "test/e2e", "*.config.ts"]
+  "include": ["src/recorder", "web", "test/recorder", "test/e2e", "test/tools", "*.config.ts"]
 }

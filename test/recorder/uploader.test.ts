@@ -9,7 +9,7 @@ import { chunk, track } from './fixtures.ts'
 const body = (n = 1) => new ArrayBuffer(n)
 let windowEvents: EventTarget
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   windowEvents = new EventTarget()
   vi.stubGlobal('addEventListener', windowEvents.addEventListener.bind(windowEvents))
 })
@@ -57,7 +57,7 @@ async function setup(answer: (call: string) => Answer = () => 'sent') {
     }
     return t
   }
-  return { store, uploader, calls, alerts, takesDone, signals, record }
+  return { store, transport, uploader, calls, alerts, takesDone, signals, record }
 }
 
 test('a track is registered, uploaded in order and completed', async () => {
@@ -212,14 +212,83 @@ test('chunks held in memory go first and are released once sent', async () => {
   expect(uploader.memoryBytes).toBe(0)
 })
 
-test('a chunk whose bytes are gone from disk is skipped, so the track can still finish', async () => {
-  const { uploader, calls } = await setup()
+test('a chunk whose bytes are gone is skipped with an alert, and the take is not declared done', async () => {
+  const { uploader, calls, alerts, takesDone, store } = await setup()
   const t = track({ lastSeq: 0, ended: 'interrupted' })
+  await store.putTrack(t)
   uploader.add(t)
   uploader.enqueue(t, chunk({ seq: 0 }))
   uploader.finish(t)
   await settle()
   expect(calls).toEqual(['register tr1', 'complete tr1 0'])
+  expect(alerts).toEqual([{ type: 'read-failed', trackId: 'tr1' }])
+  expect(takesDone).toEqual([])
+})
+
+test('a chunk that cannot be read is tried again later, after the readable ones', async () => {
+  const { uploader, store, calls, alerts, record } = await setup()
+  const read = store.bytes.bind(store)
+  let broken = true
+  store.bytes = async (trackId, seq) => {
+    if (broken && seq === 0) throw new DOMException('closed', 'InvalidStateError')
+    return read(trackId, seq)
+  }
+  uploader.finish(await record({}, 3))
+  await settle()
+  await vi.advanceTimersByTimeAsync(40_000)
+  await settle()
+  expect(calls).toEqual(['register tr1', 'put tr1 1', 'put tr1 2'])
+  expect(uploader.pending).toBe(2)
+  expect(alerts).toEqual([{ type: 'read-failed', trackId: 'tr1' }])
+  broken = false
+  await vi.advanceTimersByTimeAsync(40_000)
+  await settle()
+  expect(calls.slice(3)).toEqual(['put tr1 0', 'complete tr1 2'])
+})
+
+test('a take is not declared done when the disk cannot be read', async () => {
+  const { uploader, store, takesDone, record } = await setup()
+  const mic = await record({ trackId: 'mic' })
+  await store.putTrack(track({ trackId: 'cam', kind: 'cam' }))
+  store.tracks = () => Promise.reject(new DOMException('bad', 'UnknownError'))
+  uploader.finish(mic)
+  await settle()
+  expect(takesDone).toEqual([])
+})
+
+test('a slow line still gets three parallel chunks through', async () => {
+  // 50 KB/s shared by every upload under way. One 3 MB chunk alone takes 60 seconds.
+  const active = new Set<{ left: number; done: (r: UploadResult) => void }>()
+  const { uploader, store, calls, transport } = await setup()
+  const arrived: number[] = []
+  const slow: Transport['putChunk'] = (_t, c, _b, signal) =>
+    new Promise((resolve) => {
+      const upload = { left: 3_000_000, done: (r: UploadResult) => (arrived.push(c.seq), resolve(r)) }
+      active.add(upload)
+      signal.addEventListener('abort', () => active.delete(upload))
+    })
+  transport.putChunk = slow
+  const t = track({ trackId: 'cam', kind: 'cam', lastSeq: 5, ended: 'stopped' })
+  await store.putTrack(t)
+  uploader.setCamParallel(3)
+  for (let seq = 0; seq < 6; seq++) {
+    await store.putChunk(chunk({ trackId: 'cam', seq }), body())
+    uploader.enqueue(t, chunk({ trackId: 'cam', seq }))
+  }
+  uploader.finish(t)
+  for (let second = 0; second < 900; second++) {
+    await settle(3)
+    await vi.advanceTimersByTimeAsync(1000)
+    for (const upload of [...active]) {
+      upload.left -= 50_000 / active.size
+      if (upload.left > 0) continue
+      active.delete(upload)
+      upload.done('sent')
+    }
+  }
+  await settle()
+  expect(arrived.sort()).toEqual([0, 1, 2, 3, 4, 5])
+  expect(calls).toContain('complete cam 5')
 })
 
 test('the take is done once, after every track on disk is complete', async () => {

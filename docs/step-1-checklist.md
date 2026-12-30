@@ -14,6 +14,10 @@ You need the address of the test page and its token. Use Chrome, headphones, and
 8. After 30 more minutes, clap and press **Stop**.
 9. Keep the page open until "Left to upload" says 0.
 
+## Sleep, 3 minutes, optional
+
+Press **Record**, wait 10 seconds and close the lid for a minute. After waking, the log should show an alert within a few seconds. Press **Stop**.
+
 ## On a Windows PC
 
 Do the same again. Task Manager is under the three-dot menu > More tools.

@@ -143,6 +143,7 @@ test('a track record must match its address', async () => {
   expect(await post('/api/s/s1/tracks/tr2/complete', record())).toBe(400)
   expect(await post('/api/s/s1/tracks', record({ takeId: 'a/b' }))).toBe(400)
   expect(await post('/api/s/s1/tracks', 'text')).toBe(400)
+  expect(await post('/api/s/s1/tracks', record({ kind: '../../cam' }))).toBe(400)
 })
 
 test('objects download, but only recordings', async () => {

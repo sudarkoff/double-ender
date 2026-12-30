@@ -50,10 +50,28 @@ test('freeOldestSent moves on to the next chunk, then returns 0', async () => {
   expect([await store.freeOldestSent(), await store.freeOldestSent(), await store.freeOldestSent()]).toEqual([5, 7, 0])
 })
 
+test('deleteTake refuses while a chunk is unsent, unless forced', async () => {
+  await store.putTrack(track())
+  await store.putChunk(chunk({ seq: 0, sent: true }), bytes('a'))
+  await store.putChunk(chunk({ seq: 1 }), bytes('b'))
+  await expect(store.deleteTake('s1', 't1')).rejects.toThrow('unsent')
+  expect(await store.tracks()).toHaveLength(1)
+  expect(await store.bytes('tr1', 0)).toBeDefined()
+  await store.deleteTake('s1', 't1', { force: true })
+  expect(await store.tracks()).toEqual([])
+  expect(await store.chunks('tr1')).toEqual([])
+})
+
+test('a chunk can bring its track record with it', async () => {
+  await store.putChunk(chunk(), bytes('a'), track())
+  expect(await store.tracks()).toEqual([track()])
+  expect(await store.chunks('tr1')).toHaveLength(1)
+})
+
 test('deleteTake removes one take and leaves the other', async () => {
   await store.putTrack(track({ trackId: 'a', takeId: 't1' }))
   await store.putTrack(track({ trackId: 'b', takeId: 't2' }))
-  await store.putChunk(chunk({ trackId: 'a', seq: 0 }), bytes('a'))
+  await store.putChunk(chunk({ trackId: 'a', seq: 0, sent: true }), bytes('a'))
   await store.putChunk(chunk({ trackId: 'b', seq: 0 }), bytes('b'))
   await store.deleteTake('s1', 't1')
   expect((await store.tracks()).map((t) => t.trackId)).toEqual(['b'])

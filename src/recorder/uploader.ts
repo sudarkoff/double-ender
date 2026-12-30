@@ -2,6 +2,9 @@ import type { Store } from './store.ts'
 import type { Alert, ChunkMeta, Kind, TrackRecord, Transport, UploadResult } from './types.ts'
 
 const TIMEOUT_MS = 120_000
+const MAX_TIMEOUT_MS = 480_000
+/** An upload this quick shows that the line can carry several at once again. */
+const QUICK_MS = 30_000
 const MAX_WAIT_S = 30
 
 export interface UploaderOptions {
@@ -18,6 +21,10 @@ interface Item {
   /** Set only when the chunk could not be written to disk. */
   bytes: ArrayBuffer | undefined
   busy: boolean
+  /** The disk failed to read it. It is tried again after the others. */
+  unreadable: boolean
+  /** Doubles each time the upload runs out of time. */
+  timeoutMs: number
 }
 
 interface TrackState {
@@ -30,12 +37,15 @@ interface TrackState {
   completed: boolean
   /** The server refused the track, so nothing more is sent for it. */
   stopped: boolean
-  /** A chunk could not be read back, so the local copy is kept. */
+  /** A chunk's bytes are gone, so the local copy is kept. */
   incomplete: boolean
+  readAlerted: boolean
 }
 
 interface Lane {
   parallel: number
+  /** An upload ran out of time, so send one at a time. */
+  slow: boolean
   held: boolean
   active: number
   failures: number
@@ -44,7 +54,14 @@ interface Lane {
 
 type Job = (signal: AbortSignal) => Promise<{ result: UploadResult; onSent: () => Promise<void> | void }>
 
-const lane = (): Lane => ({ parallel: 1, held: false, active: 0, failures: 0, timer: undefined })
+interface Next {
+  state: TrackState
+  job: Job
+  release: () => void
+  item?: Item
+}
+
+const lane = (): Lane => ({ parallel: 1, slow: false, held: false, active: 0, failures: 0, timer: undefined })
 
 /** Sends chunks to the server, sound and picture side by side, and never gives up. */
 export class Uploader {
@@ -79,7 +96,7 @@ export class Uploader {
 
   /** Pass `bytes` only for a chunk that is not on disk. */
   enqueue(track: TrackRecord, chunk: ChunkMeta, bytes?: ArrayBuffer): void {
-    this.#state(track).items.push({ chunk, bytes, busy: false })
+    this.#state(track).items.push({ chunk, bytes, busy: false, unreadable: false, timeoutMs: TIMEOUT_MS })
     this.#pump(track.kind)
   }
 
@@ -127,6 +144,7 @@ export class Uploader {
         completed: false,
         stopped: false,
         incomplete: false,
+        readAlerted: false,
       }
       this.#tracks.set(track.trackId, state)
     }
@@ -144,31 +162,34 @@ export class Uploader {
 
   #pump(kind: Kind): void {
     const lane = this.#lanes[kind]
-    while (!this.#paused && !lane.held && !lane.timer && lane.active < lane.parallel) {
+    while (!this.#paused && !lane.held && !lane.timer && lane.active < (lane.slow ? 1 : lane.parallel)) {
       const next = this.#next(kind)
       if (!next) return
       lane.active++
-      void this.#run(lane, kind, next.state, next.job, next.release)
+      void this.#run(lane, kind, next)
     }
   }
 
-  /** Picks the next request: chunks held in memory first, then oldest first. */
-  #next(kind: Kind) {
+  /** Picks the next request: chunks held in memory first, then oldest first, then unreadable ones. */
+  #next(kind: Kind): Next | undefined {
     const tracks = this.#live().filter((t) => t.track.kind === kind)
-    const inMemory = tracks.filter((t) => t.items.some((i) => i.bytes && !i.busy))
-    for (const state of [...inMemory, ...tracks]) {
-      if (!state.registered) {
+    const pick = (wanted: (item: Item) => boolean) => {
+      for (const state of tracks) {
+        const item = state.items.find((i) => !i.busy && wanted(i))
+        if (!item) continue
+        if (state.registered) return this.#chunkJob(state, item)
         if (!state.busy) return this.#registerJob(state)
-        continue
       }
-      const item = state.items.find((i) => i.bytes && !i.busy) ?? state.items.find((i) => !i.busy)
-      if (item) return this.#chunkJob(state, item)
-      if (state.finishing && state.items.length === 0 && !state.busy) return this.#completeJob(state)
+      return undefined
     }
-    return undefined
+    const report = () => {
+      const state = tracks.find((t) => !t.busy && (!t.registered || (t.finishing && t.items.length === 0)))
+      return state && (state.registered ? this.#completeJob(state) : this.#registerJob(state))
+    }
+    return pick((i) => i.bytes !== undefined) ?? pick((i) => !i.unreadable) ?? report() ?? pick(() => true)
   }
 
-  #registerJob(state: TrackState) {
+  #registerJob(state: TrackState): Next {
     state.busy = true
     const job: Job = async () => ({
       result: await this.#o.transport.register(state.track),
@@ -177,7 +198,7 @@ export class Uploader {
     return { state, job, release: () => void (state.busy = false) }
   }
 
-  #completeJob(state: TrackState) {
+  #completeJob(state: TrackState): Next {
     state.busy = true
     const job: Job = async () => ({
       result: await this.#o.transport.complete(state.track),
@@ -189,51 +210,62 @@ export class Uploader {
     return { state, job, release: () => void (state.busy = false) }
   }
 
-  #chunkJob(state: TrackState, item: Item) {
+  #chunkJob(state: TrackState, item: Item): Next {
     item.busy = true
     const { trackId, seq } = item.chunk
     const remove = () => void state.items.splice(state.items.indexOf(item), 1)
     const job: Job = async (signal) => {
-      const bytes = item.bytes ?? (await this.#read(trackId, seq))
+      let bytes = item.bytes
+      try {
+        bytes ??= await this.#o.store.bytes(trackId, seq)
+        item.unreadable = false
+      } catch (error) {
+        item.unreadable = true
+        this.#readFailed(state)
+        throw error
+      }
       if (!bytes) {
+        // The server lists it as missing. It must not hold up the rest.
         state.incomplete = true
+        this.#readFailed(state)
         return { result: 'sent', onSent: remove }
       }
       return {
         result: await this.#o.transport.putChunk(state.track, item.chunk, bytes, signal),
-        onSent: async () => {
+        onSent: () => {
           remove()
-          // If this fails, the chunk is sent once more after a reload, which is harmless.
-          if (!item.bytes) await this.#o.store.markSent(trackId, seq).catch(console.error)
+          // Not awaited, so that a stuck disk can't hold up the line. If it fails,
+          // the chunk is sent once more after a reload, which is harmless.
+          this.#o.store.markSent(trackId, seq).catch(console.error)
         },
       }
     }
-    return { state, job, release: () => void (item.busy = false) }
+    return { state, job, item, release: () => void (item.busy = false) }
   }
 
-  /** An unreadable chunk must not block the ones after it. The server lists it as missing. */
-  async #read(trackId: string, seq: number): Promise<ArrayBuffer | undefined> {
-    try {
-      return await this.#o.store.bytes(trackId, seq)
-    } catch (error) {
-      console.error(error)
-      return undefined
-    }
+  #readFailed(state: TrackState): void {
+    if (state.readAlerted) return
+    state.readAlerted = true
+    this.#o.onAlert({ type: 'read-failed', trackId: state.track.trackId })
   }
 
-  async #run(lane: Lane, kind: Kind, state: TrackState, job: Job, release: () => void): Promise<void> {
+  async #run(lane: Lane, kind: Kind, { state, job, release, item }: Next): Promise<void> {
+    const startedAt = performance.now()
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         abort.abort()
+        lane.slow = true
+        if (item) item.timeoutMs = Math.min(item.timeoutMs * 2, MAX_TIMEOUT_MS)
         reject(new Error('Timed out'))
-      }, TIMEOUT_MS)
+      }, item?.timeoutMs ?? TIMEOUT_MS)
     })
     let result: UploadResult = 'retry'
     try {
       const answer = await Promise.race([job(abort.signal), timeout])
       result = answer.result
+      if (result === 'sent' && item && performance.now() - startedAt < QUICK_MS) lane.slow = false
       if (result === 'sent' && !state.stopped) await answer.onSent()
     } catch {
       result = 'retry'
@@ -281,7 +313,7 @@ export class Uploader {
     for (const t of this.#tracks.values()) if (t.track.sessionId === sessionId) t.stopped = true
     try {
       const takes = (await this.#o.store.tracks()).filter((t) => t.sessionId === sessionId).map((t) => t.takeId)
-      for (const takeId of new Set(takes)) await this.#o.store.deleteTake(sessionId, takeId)
+      for (const takeId of new Set(takes)) await this.#o.store.deleteTake(sessionId, takeId, { force: true })
     } catch (error) {
       console.error(error)
     }
@@ -290,7 +322,14 @@ export class Uploader {
   async #checkTake({ sessionId, takeId }: TrackRecord): Promise<void> {
     const inTake = (t: TrackRecord) => t.sessionId === sessionId && t.takeId === takeId
     const known = [...this.#tracks.values()].map((t) => t.track)
-    const onDisk = await this.#o.store.tracks().catch(() => [])
+    let onDisk: TrackRecord[]
+    try {
+      onDisk = await this.#o.store.tracks()
+    } catch (error) {
+      // Without the disk's list there may be tracks we don't know of. The next page load settles it.
+      console.error(error)
+      return
+    }
     const done = [...known, ...onDisk].filter(inTake).every(({ trackId }) => {
       const state = this.#tracks.get(trackId)
       return state?.completed && !state.incomplete

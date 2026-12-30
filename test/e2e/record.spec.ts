@@ -34,8 +34,17 @@ test.beforeEach(async ({}, info) => {
       const output = audio.createMediaStreamDestination()
       tone.connect(output)
       tone.start()
+      Object.assign(window, { testStream: stream })
       stream.addTrack(output.stream.getAudioTracks()[0]!)
       return stream
+    }
+    const locks: WakeLockSentinel[] = []
+    Object.assign(window, { testLocks: locks })
+    const request = navigator.wakeLock.request.bind(navigator.wakeLock)
+    navigator.wakeLock.request = async (type) => {
+      const lock = await request(type)
+      locks.push(lock)
+      return lock
     }
   }, TOKEN)
 })
@@ -136,4 +145,26 @@ test('20 seconds offline loses nothing', async () => {
   await page.waitForTimeout(4 * SECONDS)
   await stop(page, take)
   expect(fetchTake(take).report.match(/stopped, missing: none/g)).toHaveLength(2)
+})
+
+test('an unplugged camera shows on the page, and the wake lock comes back after it is dropped', async () => {
+  const page = await openPage()
+  const take = await record(page)
+  const locks = () => page.evaluate(() => (window as unknown as { testLocks: WakeLockSentinel[] }).testLocks.map((l) => l.released))
+  await expect.poll(locks).toEqual([false])
+  await page.evaluate(() => (window as unknown as { testLocks: WakeLockSentinel[] }).testLocks[0]!.release())
+  await expect.poll(locks).toEqual([true, false])
+
+  await page.waitForTimeout(5 * SECONDS)
+  await page.evaluate(() => {
+    const { testStream } = window as unknown as { testStream: MediaStream }
+    testStream.getVideoTracks()[0]!.dispatchEvent(new Event('ended'))
+  })
+  await expect(page.locator('#state')).toContainText('NOT RECORDING PROPERLY')
+  await page.waitForTimeout(5 * SECONDS)
+  await stop(page, take)
+  const { cam, mic } = fetchTake(take)
+  expect([cam.track.ended, mic.track.ended]).toEqual(['interrupted', 'stopped'])
+  expect(mic.track.lastSeq).toBeGreaterThan(cam.track.lastSeq)
+  await expect.poll(locks).toEqual([true, true])
 })

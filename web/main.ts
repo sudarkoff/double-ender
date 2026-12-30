@@ -1,5 +1,5 @@
 // A throwaway page that drives the recorder for build step 1.
-import { type Alert, Recorder, recover, saveCopy, Store } from '../src/recorder/index.ts'
+import { type Alert, localClock, Recorder, recover, saveCopy, Store } from '../src/recorder/index.ts'
 import { httpTransport } from './transport.ts'
 
 declare global {
@@ -25,6 +25,7 @@ const ALERTS: Record<Alert['type'], string> = {
   interrupted: 'Recording stopped by itself',
   'disk-full': 'The disk is full, uploading from memory',
   'write-failed': 'Could not write to disk, uploading from memory',
+  'read-failed': 'A saved chunk could not be read. Reload this page when you are not recording',
   'cam-dropped': 'Too much is waiting in memory, so video stopped and sound goes on',
   conflict: 'The server has different bytes for this track',
   auth: 'The token was refused. Correct it to go on uploading',
@@ -36,19 +37,40 @@ const store = await Store.open()
 const recorder = new Recorder({
   store,
   transport: httpTransport({ base: '', token: () => token.value }),
-  clock: () => performance.timeOrigin + performance.now(),
+  clock: localClock(),
   locks: navigator.locks,
   onSeq: (trackId, seq) => log(`chunk ${seq} of ${trackId.slice(0, 8)}`),
-  onAlert: (alert) => log(`ALERT ${ALERTS[alert.type]}${'trackId' in alert ? ` (${alert.trackId.slice(0, 8)})` : ''}`),
+  onAlert: (alert) => {
+    log(`ALERT ${ALERTS[alert.type]}${'trackId' in alert ? ` (${alert.trackId.slice(0, 8)})` : ''}`)
+    if (alert.type === 'interrupted') setState('NOT RECORDING PROPERLY: a camera or microphone stopped. Press Stop, then Record')
+  },
   onTakeDone: (sessionId, takeId) => {
     log(`Take ${takeId} is uploaded`)
-    void store.deleteTake(sessionId, takeId).then(listTracks)
+    store
+      .deleteTake(sessionId, takeId)
+      .then(listTracks)
+      .catch((error) => log(`Kept the copy on this computer: ${error}`))
   },
 })
 
 let media: MediaStream | undefined
 let recording = false
+
+// The browser drops the lock whenever the page is hidden, so it is asked for again.
 let wakeLock: WakeLockSentinel | undefined
+let asking = false
+async function keepAwake() {
+  const needed = recording || recorder.pending > 0
+  if (asking || document.visibilityState !== 'visible' || needed === Boolean(wakeLock && !wakeLock.released)) return
+  asking = true
+  try {
+    if (needed) wakeLock = await navigator.wakeLock.request('screen')
+    else await wakeLock?.release()
+  } catch {
+    // Refused, for example on low battery. The next tick asks again.
+  }
+  asking = false
+}
 
 async function openDevices(): Promise<MediaStream> {
   for (const track of media?.getTracks() ?? []) track.stop()
@@ -121,18 +143,16 @@ record.onclick = run(async () => {
     await recorder.start({ sessionId: 'step1', takeId, participantId: 'p1' }, stream)
     get('take').textContent = takeId
     setState('Recording')
-    await listTracks()
-    wakeLock = await navigator.wakeLock.request('screen').catch(() => undefined)
   } catch (error) {
     setRecording(false)
     throw error
   }
+  await listTracks()
 })
 
 stop.onclick = run(async () => {
   stop.disabled = true
   await recorder.stop()
-  await wakeLock?.release()
   setRecording(false)
   setState('Stopped')
 })
@@ -142,8 +162,8 @@ get('save').onclick = run(async () => {
   if (!track) return
   const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
   const file = await window.showSaveFilePicker({ suggestedName })
-  await saveCopy(store, track.trackId, await file.createWritable())
-  log(`Saved ${suggestedName}`)
+  const missing = await saveCopy(store, track.trackId, await file.createWritable())
+  log(`Saved ${suggestedName}${missing.length ? `, without chunks ${missing.join(', ')}` : ''}`)
 })
 
 token.onchange = () => {
@@ -152,15 +172,18 @@ token.onchange = () => {
 }
 camera.onchange = microphone.onchange = run(async () => void (await openDevices()))
 addEventListener('beforeunload', (event) => {
-  if (recording || recorder.uploader.pending > 0) event.preventDefault()
+  if (recording || recorder.pending > 0) event.preventDefault()
 })
-setInterval(() => void (get('pending').textContent = String(recorder.uploader.pending)), 250)
+setInterval(() => {
+  get('pending').textContent = String(recorder.pending)
+  void keepAwake()
+}, 250)
 
 run(async () => {
   log(`Storage protected from cleanup: ${await navigator.storage.persist()}`)
+  await listTracks()
   const recovered = await recover({ store, uploader: recorder.uploader, locks: navigator.locks })
   for (const t of recovered) log(`Recovered ${t.kind} of take ${t.takeId}, last chunk ${t.lastSeq}`)
-  await listTracks()
   await openDevices()
   record.disabled = false
   setState('Ready')

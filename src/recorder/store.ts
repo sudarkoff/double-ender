@@ -60,8 +60,10 @@ export class Store {
     return result(this.#db.transaction('tracks').objectStore('tracks').getAll())
   }
 
-  async putChunk(chunk: ChunkMeta, bytes: ArrayBuffer): Promise<void> {
-    const tx = this.#write('chunks', 'data')
+  /** Pass `track` if its record isn't on disk yet, so that a chunk is never there without it. */
+  async putChunk(chunk: ChunkMeta, bytes: ArrayBuffer, track?: TrackRecord): Promise<void> {
+    const tx = this.#write('chunks', 'data', ...(track ? ['tracks'] : []))
+    if (track) tx.objectStore('tracks').put(track)
     tx.objectStore('chunks').put(chunk)
     tx.objectStore('data').put(bytes, [chunk.trackId, chunk.seq])
     await done(tx)
@@ -102,11 +104,20 @@ export class Store {
     return oldest?.size ?? 0
   }
 
-  async deleteTake(sessionId: string, takeId: string): Promise<void> {
+  /** Refuses if a chunk of the take has not been sent, unless forced. */
+  async deleteTake(sessionId: string, takeId: string, { force = false } = {}): Promise<void> {
     const tx = this.#write('tracks', 'chunks', 'data')
     const finished = done(tx)
     const tracks = (await result(tx.objectStore('tracks').getAll())) as TrackRecord[]
-    for (const { trackId } of tracks.filter((t) => t.sessionId === sessionId && t.takeId === takeId)) {
+    const inTake = tracks.filter((t) => t.sessionId === sessionId && t.takeId === takeId)
+    for (const { trackId } of force ? [] : inTake) {
+      const chunks = (await result(tx.objectStore('chunks').getAll(ofTrack(trackId)))) as ChunkMeta[]
+      if (chunks.every((c) => c.sent)) continue
+      tx.abort()
+      await finished.catch(() => {})
+      throw new Error('This take has unsent chunks')
+    }
+    for (const { trackId } of inTake) {
       tx.objectStore('tracks').delete(trackId)
       tx.objectStore('chunks').delete(ofTrack(trackId))
       tx.objectStore('data').delete(ofTrack(trackId))

@@ -145,12 +145,84 @@ test('past 200 MB in memory, cam stops and mic goes on', async () => {
   expect(alerts.filter((a) => a.type === 'cam-dropped')).toHaveLength(1)
 })
 
+test('a track record that failed to save is saved with its next chunk', async () => {
+  const { store, start } = await setup()
+  vi.spyOn(store, 'putTrack').mockImplementation(quota)
+  const { mic } = await start()
+  mic.data('a')
+  await settle()
+  const [saved] = await store.tracks()
+  expect(saved).toMatchObject({ kind: 'mic', startedAtMs: 1000 })
+  expect(await store.chunks(saved!.trackId)).toHaveLength(1)
+})
+
+test('a full disk makes room for the track record too', async () => {
+  const { store, alerts, start } = await setup()
+  const free = vi.spyOn(store, 'freeOldestSent').mockResolvedValue(1)
+  vi.spyOn(store, 'putTrack').mockImplementationOnce(quota)
+  await start()
+  await settle()
+  expect(free).toHaveBeenCalledTimes(1)
+  expect(await store.tracks()).toHaveLength(2)
+  expect(alerts).toEqual([])
+})
+
+test('a disk write that never answers falls back to memory, and stop() still works', async () => {
+  const { store, recorder, alerts, sent, start } = await setup()
+  const { mic } = await start()
+  await settle()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const never = () => new Promise<never>(() => {})
+    vi.spyOn(store, 'putChunk').mockImplementation(never)
+    vi.spyOn(store, 'putTrack').mockImplementation(never)
+    vi.spyOn(store, 'markSent').mockImplementation(never)
+    mic.data('a')
+    mic.data('bcd')
+    expect(recorder.pending).toBe(2)
+    await settle()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await settle()
+    expect(sent).toEqual(['mic 0'])
+    // Once the disk is known to be stuck, later chunks wait only a second for it.
+    await vi.advanceTimersByTimeAsync(1000)
+    await settle()
+    expect(sent).toEqual(['mic 0', 'mic 1'])
+    expect(alerts.map((a) => a.type)).toEqual(['write-failed'])
+    let stopped = false
+    void recorder.stop().then(() => (stopped = true))
+    await settle()
+    await vi.advanceTimersByTimeAsync(5000)
+    await settle()
+    expect(stopped).toBe(true)
+    expect(recorder.pending).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('if the camera fails to start, the microphone is stopped and start() fails', async () => {
+  const { store, recorder } = await setup()
+  const original = FakeMediaRecorder.prototype.start
+  vi.spyOn(FakeMediaRecorder.prototype, 'start').mockImplementation(function (this: FakeMediaRecorder, ms) {
+    if (this.options.videoBitsPerSecond) throw new DOMException('no', 'NotSupportedError')
+    original.call(this, ms)
+  })
+  await expect(recorder.start(ids, new FakeStream() as unknown as MediaStream)).rejects.toThrow('no')
+  vi.restoreAllMocks()
+  expect(recorders.every((r) => r.state === 'inactive')).toBe(true)
+  await recorder.stop()
+  await recorder.uploader.idle()
+  expect((await store.tracks()).every((t) => t.ended !== null)).toBe(true)
+})
+
 test('recording goes on when the track record cannot be written', async () => {
   const { store, sent, alerts, start } = await setup()
+  vi.spyOn(store, 'putChunk').mockImplementation(quota)
   vi.spyOn(store, 'putTrack').mockImplementation(quota)
   const { mic } = await start()
   mic.data('a')
   await settle()
   expect(sent).toContain('mic 0')
-  expect(alerts.map((a) => a.type)).toContain('write-failed')
+  expect(alerts.map((a) => a.type)).toEqual(['disk-full'])
 })

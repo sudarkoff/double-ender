@@ -78,6 +78,7 @@ async function putRecord(request: Request, env: Env, session: string, track?: st
   } catch {
     throw new HttpError(400, 'Bad JSON')
   }
+  check(typeof record.kind === 'string' ? record.kind : null, /^(cam|mic)$/, 'kind')
   const id = (name: string) => check(typeof record[name] === 'string' ? record[name] : null, ID, name)
   const [trackId, takeId, participantId] = [id('trackId'), id('takeId'), id('participantId')]
   if (id('sessionId') !== session || (track && trackId !== track)) throw new HttpError(400, 'Record does not match its address')

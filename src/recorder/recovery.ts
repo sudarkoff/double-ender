@@ -15,41 +15,62 @@ function tryLock(locks: LockManager, trackId: string): Promise<boolean> {
   })
 }
 
+interface RecoverOptions {
+  store: Store
+  uploader: Uploader
+  locks: LockManager
+}
+
+async function recoverTrack({ store, uploader, locks }: RecoverOptions, trackId: string): Promise<TrackRecord | undefined> {
+  if (!(await tryLock(locks, trackId))) return undefined
+  // Read again: another tab may have changed or deleted it before we got the lock.
+  const track = (await store.tracks()).find((t) => t.trackId === trackId)
+  if (!track) return undefined
+  const chunks = await store.chunks(trackId)
+  if (track.ended === null) {
+    const patch = { ended: 'interrupted', lastSeq: chunks.at(-1)?.seq ?? -1 } as const
+    Object.assign(track, patch)
+    // A full disk must not stop the upload. The next page load would patch it again.
+    await store.patchTrack(trackId, patch).catch(console.error)
+  }
+  uploader.add(track)
+  for (const chunk of chunks) if (!chunk.sent) uploader.enqueue(track, chunk)
+  uploader.finish(track)
+  return track
+}
+
 /** Queues everything an earlier page left unsent. Run it on every page load. */
-export async function recover(o: { store: Store; uploader: Uploader; locks: LockManager }): Promise<TrackRecord[]> {
+export async function recover(o: RecoverOptions): Promise<TrackRecord[]> {
   const recovered: TrackRecord[] = []
   for (const { trackId } of await o.store.tracks()) {
-    if (!(await tryLock(o.locks, trackId))) continue
-    // Read again: another tab may have changed or deleted it before we got the lock.
-    const track = (await o.store.tracks()).find((t) => t.trackId === trackId)
-    if (!track) continue
-    const chunks = await o.store.chunks(trackId)
-    if (track.ended === null) {
-      const patch = { ended: 'interrupted', lastSeq: chunks.at(-1)?.seq ?? -1 } as const
-      Object.assign(track, patch)
-      await o.store.patchTrack(trackId, patch)
+    try {
+      const track = await recoverTrack(o, trackId)
+      if (track) recovered.push(track)
+    } catch (error) {
+      console.error(error)
     }
-    o.uploader.add(track)
-    for (const chunk of chunks) if (!chunk.sent) o.uploader.enqueue(track, chunk)
-    o.uploader.finish(track)
-    recovered.push(track)
   }
   return recovered
 }
 
-/** Writes a track into one ordinary file. On failure nothing is kept. */
-export async function saveCopy(store: Store, trackId: string, out: WritableStream<Uint8Array>): Promise<void> {
+/**
+ * Writes what this computer has of a track into one ordinary file.
+ * Returns the numbers of the chunks that are missing from it.
+ */
+export async function saveCopy(store: Store, trackId: string, out: WritableStream<Uint8Array>): Promise<number[]> {
+  const missing: number[] = []
   const writer = out.getWriter()
   try {
     const track = (await store.tracks()).find((t) => t.trackId === trackId)
     const lastOnDisk = (await store.chunks(trackId)).at(-1)?.seq ?? -1
     const lastSeq = Math.max(track?.lastSeq ?? -1, lastOnDisk)
     for (let seq = 0; seq <= lastSeq; seq++) {
-      const bytes = await store.bytes(trackId, seq)
-      if (!bytes) throw new Error(`Chunk ${seq} is not on this computer`)
-      await writer.write(new Uint8Array(bytes))
+      const bytes = await store.bytes(trackId, seq).catch(() => undefined)
+      if (bytes) await writer.write(new Uint8Array(bytes))
+      else missing.push(seq)
     }
     await writer.close()
+    return missing
   } catch (error) {
     await writer.abort(error).catch(() => {})
     throw error

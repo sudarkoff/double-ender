@@ -33,6 +33,12 @@ if (tracks.length === 0) {
   console.error('This take has no tracks')
   process.exit(1)
 }
+// These end up in file names, so a bad server must not choose where we write.
+const isId = (value) => /^[A-Za-z0-9_-]{1,64}$/.test(value)
+if (!tracks.every((t) => isId(t.participantId) && isId(t.trackId) && ['cam', 'mic'].includes(t.kind))) {
+  console.error('Invalid track record')
+  process.exit(1)
+}
 await mkdir(out, { recursive: true })
 await writeFile(join(out, 'take.json'), JSON.stringify({ session, take, tracks }, null, 2))
 
