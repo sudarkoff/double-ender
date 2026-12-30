@@ -29,6 +29,11 @@ Editing, mixing, transcription, captions, noise removal, clips and publishing.
 
 You host it yourself on Cloudflare: a Worker, a Durable Object for each session, a private R2 bucket for the files, and RealtimeKit for the live call.
 
+## Ready to copy and paste
+
+- [Guest invitation](docs/guest-invite.md): what your guests need and what to expect.
+- [Podcast editor prompt](docs/editor-agent-prompt.md): turns your AI agent into the editor for your show.
+
 ## The name
 
 In a [double-ender](https://en.wikipedia.org/wiki/Double-ender), each person on a remote call is recorded at their own end, and the recordings are put together afterwards.
