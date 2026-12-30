@@ -1,57 +1,28 @@
-// The minimal upload API for build step 1. It has one shared token and no sessions.
-// Plan 2 replaces everything here except the chunk route and its headers.
+import type { Env } from './env.ts'
+import { accept, bearer, check, HttpError, ID, isToken, readRecord } from './http.ts'
 
 export { Session } from './session.ts'
 
-interface Env {
-  BUCKET: R2Bucket
-  /** A secret. Without it every request is refused. */
-  DEV_TOKEN?: string
-}
-
 const MAX_CHUNK = 20 * 1024 * 1024
-const MAX_RECORD = 64 * 1024
-const ID = /^[A-Za-z0-9_-]{1,64}$/
 const SEQ = /^\d{1,8}$/
 const SHA256 = /^[0-9a-f]{64}$/
 const MS = /^\d{1,16}(\.\d+)?$/
 
-class HttpError extends Error {
-  readonly status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-function check(value: string | null | undefined, pattern: RegExp, name: string): string {
-  if (!value || !pattern.test(value)) throw new HttpError(400, `Bad ${name}`)
-  return value
-}
-
-async function isAllowed(request: Request, env: Env): Promise<boolean> {
-  if (!env.DEV_TOKEN) return false
-  const hash = (text: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  const [given, expected] = await Promise.all([
-    hash(request.headers.get('Authorization') ?? ''),
-    hash(`Bearer ${env.DEV_TOKEN}`),
-  ])
-  return crypto.subtle.timingSafeEqual(given, expected)
-}
-
-async function putChunk(request: Request, env: Env, session: string, track: string, seq: string): Promise<Response> {
+async function putChunk(request: Request, env: Env, sessionId: string, trackId: string, seq: number): Promise<Response> {
+  const caller = { secret: bearer(request) }
   const header = (name: string, pattern: RegExp) => check(request.headers.get(name), pattern, name)
-  const take = header('X-Take', ID)
-  const participant = header('X-Participant', ID)
   const sha256 = header('X-Sha256', SHA256)
   const startMs = header('X-Start-Ms', MS)
   const endMs = header('X-End-Ms', MS)
   const length = request.headers.get('Content-Length')
   if (!length) throw new HttpError(411, 'Content-Length is required')
   if (Number(length) > MAX_CHUNK) throw new HttpError(413, 'Chunk is too large')
+
+  const session = env.SESSIONS.getByName(sessionId)
+  const { key, have } = accept(await session.checkChunk(caller, trackId, seq, sha256))
+  if (have) return Response.json({})
   if (!request.body) throw new HttpError(400, 'Empty chunk')
 
-  const key = `rec/${session}/${take}/${participant}/${track}/${seq.padStart(8, '0')}`
   let stored: R2Object | null
   try {
     // The condition makes the first upload of a number win, even against a simultaneous one.
@@ -65,85 +36,68 @@ async function putChunk(request: Request, env: Env, session: string, track: stri
     throw error
   }
   if (!stored) {
-    const existing = await env.BUCKET.head(key)
-    if (existing?.customMetadata?.sha256 !== sha256) throw new HttpError(409, 'Different bytes are already stored')
+    // It got here before, but the session never heard of it.
+    stored = await env.BUCKET.head(key)
+    if (stored?.customMetadata?.sha256 !== sha256) throw new HttpError(409, 'Different bytes are already stored')
   }
-  return Response.json({ key })
-}
 
-async function putRecord(request: Request, env: Env, session: string, track?: string): Promise<Response> {
-  const text = await request.text()
-  if (text.length > MAX_RECORD) throw new HttpError(413, 'Record is too large')
-  let record: Record<string, unknown>
-  try {
-    record = Object(JSON.parse(text))
-  } catch {
-    throw new HttpError(400, 'Bad JSON')
-  }
-  check(typeof record.kind === 'string' ? record.kind : null, /^(cam|mic)$/, 'kind')
-  const id = (name: string) => check(typeof record[name] === 'string' ? record[name] : null, ID, name)
-  const [trackId, takeId, participantId] = [id('trackId'), id('takeId'), id('participantId')]
-  if (id('sessionId') !== session || (track && trackId !== track)) throw new HttpError(400, 'Record does not match its address')
-  await env.BUCKET.put(`rec/${session}/${takeId}/${participantId}/${trackId}.json`, JSON.stringify(record))
+  const chunk = { seq, bytes: stored.size, sha256, startMs: Number(startMs), endMs: Number(endMs) }
+  const answer = await session.recordChunk(caller, trackId, chunk)
+  // The session was deleted while this was uploading.
+  if (!answer.ok && answer.status === 410) await env.BUCKET.delete(key)
+  accept(answer)
   return Response.json({})
 }
 
-async function listTake(env: Env, session: string, take: string): Promise<Response> {
-  const objects: R2Object[] = []
-  let cursor: string | undefined
-  do {
-    const page = await env.BUCKET.list({ prefix: `rec/${session}/${take}/`, include: ['customMetadata'], cursor })
-    objects.push(...page.objects)
-    cursor = page.truncated ? page.cursor : undefined
-  } while (cursor)
+async function hostRoute(request: Request, env: Env, path: string[]): Promise<Response> {
+  if (!(await isToken(bearer(request), env.HOST_TOKEN))) throw new HttpError(401, 'Bad token')
+  const [sessions, id, action, takeId, stop, ...rest] = path
+  if (sessions !== 'sessions' || rest.length > 0) throw new HttpError(404, 'Not found')
+  if (id === undefined) {
+    if (request.method !== 'POST') throw new HttpError(404, 'Not found')
+    const sessionId = `s_${crypto.randomUUID()}`
+    const session = env.SESSIONS.getByName(sessionId)
+    await session.create(sessionId)
+    const { participantId, secret } = accept(await session.addParticipant({ role: 'host', name: 'Host' }))
+    return Response.json({ sessionId, participantId, secret })
+  }
 
-  const records = objects.filter((o) => o.key.endsWith('.json'))
-  const tracks = await Promise.all(
-    records.map(async ({ key }) => {
-      const prefix = key.replace(/\.json$/, '/')
-      const chunks = objects
-        .filter((o) => o.key.startsWith(prefix))
-        .map((o) => ({
-          seq: Number(o.key.slice(prefix.length)),
-          key: o.key,
-          size: o.size,
-          sha256: o.customMetadata?.sha256,
-          startMs: Number(o.customMetadata?.startMs),
-          endMs: Number(o.customMetadata?.endMs),
-        }))
-      const record = await (await env.BUCKET.get(key))?.json<object>()
-      return { ...record, chunks }
-    }),
-  )
-  return Response.json({ tracks })
+  const session = env.SESSIONS.getByName(check(id, ID, 'session'))
+  const parts = [action, takeId && ':id', stop].filter(Boolean).join('/')
+  switch (`${request.method} ${parts}`.trim()) {
+    case 'DELETE':
+      accept(await session.remove())
+      return Response.json({})
+    case 'POST finish':
+      accept(await session.finish())
+      return Response.json({})
+    case 'POST takes':
+      return Response.json({ takeId: accept(await session.startTake()).takeId })
+    case 'POST takes/:id/stop':
+      accept(await session.stopTake(check(takeId, ID, 'take')))
+      return Response.json({})
+    default:
+      throw new HttpError(404, 'Not found')
+  }
 }
 
-async function getObject(env: Env, key: string | null): Promise<Response> {
-  if (!key?.startsWith('rec/')) throw new HttpError(400, 'Bad key')
-  const object = await env.BUCKET.get(key)
-  if (!object) throw new HttpError(404, 'Not found')
-  return new Response(object.body, { headers: { 'Content-Type': 'application/octet-stream' } })
-}
-
-async function route(request: Request, env: Env): Promise<Response> {
-  const url = new URL(request.url)
-  if (!url.pathname.startsWith('/api/')) throw new HttpError(404, 'Not found')
-  if (!(await isAllowed(request, env))) throw new HttpError(401, 'Bad token')
-  if (request.method === 'GET' && url.pathname === '/api/object') return getObject(env, url.searchParams.get('key'))
-
-  const [, , s, sessionId, kind, id, action, seq, ...rest] = url.pathname.split('/')
-  if (s !== 's' || rest.length > 0) throw new HttpError(404, 'Not found')
-  const session = check(sessionId, ID, 'session')
-  const shape = `${request.method} ${kind}${id === undefined ? '' : '/:id'}${action === undefined ? '' : `/${action}`}${seq === undefined ? '' : '/:seq'}`
-  switch (shape) {
-    case 'POST tracks':
-      return putRecord(request, env, session)
-    case 'POST tracks/:id/complete':
-      return putRecord(request, env, session, check(id, ID, 'track'))
-    case 'PUT tracks/:id/chunks/:seq':
-      return putChunk(request, env, session, check(id, ID, 'track'), check(seq, SEQ, 'number'))
-    case 'GET takes/:id':
-      return listTake(env, session, check(id, ID, 'take'))
+async function browserRoute(request: Request, env: Env, path: string[]): Promise<Response> {
+  const [s, id, tracks, track, action, seq, ...rest] = path
+  if (s !== 's' || tracks !== 'tracks' || rest.length > 0) throw new HttpError(404, 'Not found')
+  const sessionId = check(id, ID, 'session')
+  const session = env.SESSIONS.getByName(sessionId)
+  const parts = [track !== undefined && ':id', action, seq !== undefined && ':seq'].filter(Boolean).join('/')
+  switch (`${request.method} ${parts}`.trim()) {
+    case 'POST':
+      accept(await session.registerTrack({ secret: bearer(request) }, await readRecord(request, sessionId)))
+      return Response.json({})
+    case 'POST :id/complete': {
+      const record = await readRecord(request, sessionId, check(track, ID, 'track'))
+      accept(await session.completeTrack({ secret: bearer(request) }, record))
+      return Response.json({})
+    }
+    case 'PUT :id/chunks/:seq':
+      return putChunk(request, env, sessionId, check(track, ID, 'track'), Number(check(seq, SEQ, 'number')))
     default:
       throw new HttpError(404, 'Not found')
   }
@@ -152,7 +106,10 @@ async function route(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request, env): Promise<Response> {
     try {
-      return await route(request, env)
+      const [, area, ...path] = new URL(request.url).pathname.split('/')
+      if (area === 'host' && path[0] === 'api') return await hostRoute(request, env, path.slice(1))
+      if (area === 'api') return await browserRoute(request, env, path)
+      throw new HttpError(404, 'Not found')
     } catch (error) {
       if (error instanceof HttpError) return new Response(error.message, { status: error.status })
       console.error(error)
