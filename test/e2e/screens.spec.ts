@@ -270,6 +270,8 @@ test('during a take the pictures take up nearly the whole window, and full scree
   const covered = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.tile:not(.corner)')]
     .map((tile) => (tile.querySelector('.frame') ?? tile).getBoundingClientRect())
     .reduce((sum, { width, height }) => sum + width * height, 0) / (innerWidth * innerHeight))
+  // The screen lights the faces, so it may not have a color.
+  for (const page of [host, guest]) expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(0, 0, 0)')
   const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth)
   // A MacBook in full screen, and a normal window on it.
   for (const [name, height, least] of [['full', 924, 0.88], ['window', 800, 0.79]] as const) {
