@@ -315,3 +315,42 @@ test('a deleted session is forgotten for everyone who shares this browser, even 
   await forgetSession('s')
   expect(await onDisk()).toEqual(['other'])
 })
+
+test('after 5 minutes without progress, what is left can be saved while it goes on trying', async () => {
+  vi.stubGlobal('fetch', () => new Promise(() => {}))
+  vi.useFakeTimers({ toFake: ['setInterval'] })
+  const call = await inCall()
+  let now = 0
+  Object.assign(call.clock, { local: () => now })
+  const seconds = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      now += 1000
+      vi.advanceTimersByTime(1000)
+    }
+  }
+  try {
+    state(take('t1'))
+    await expect.poll(() => call.takeId).toBe('t1')
+    for (const r of recorders) r.begin()
+    for (const r of recorders) r.data('x')
+    await expect.poll(() => call.pending).toBe(2)
+    seconds(400)
+    // During a take nothing is said about it. The host sees how far it got.
+    expect(call.failing).toEqual([])
+    state({ ended: true })
+    await expect.poll(() => call.takeId).toBe(null)
+    seconds(299)
+    expect(call.failing).toEqual([])
+    seconds(2)
+    expect(call.failing.map((t) => [t.kind, t.isSaved]).sort()).toEqual([['cam', false], ['mic', false]])
+    const bytes: number[] = []
+    vi.stubGlobal('window', { showSaveFilePicker: async () => ({ createWritable: async () => new WritableStream<Uint8Array>({ write: (b) => void bytes.push(...b) }) }) })
+    await call.save(call.failing.find((t) => t.kind === 'mic')!)
+    expect(bytes.length).toBeGreaterThan(0)
+    expect(call.failing.find((t) => t.kind === 'mic')!.isSaved).toBe(true)
+    // It is still on its way, so it doesn't count as refused.
+    expect(call.stuck.size).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})

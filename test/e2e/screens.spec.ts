@@ -1,0 +1,100 @@
+import { expect, type Page } from '@playwright/test'
+import { agree, button, heading, openPage, record, SECONDS, snap, startCall, test, URL } from './helpers.ts'
+
+const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
+const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
+
+test('the host removes a guest and lets them back in with a new link', async () => {
+  const { hostBrowser, host, guestBrowser, guest, link } = await startCall()
+  host.setDefaultTimeout(20 * SECONDS)
+  // Chrome takes back every permission that isn't in the list, and with it the camera.
+  await hostBrowser.grantPermissions(['camera', 'microphone', 'clipboard-read', 'clipboard-write'], { origin: URL })
+  const sam = line(host, 'Sam')
+  await expect(line(host, 'George').getByRole('button')).toHaveCount(0)
+  await button(host, 'Copy Sam’s link').click()
+  await expect.poll(() => copied(host)).toBe(link)
+
+  await button(host, 'Remove Sam from the call').click()
+  await expect(sam).toContainText('Remove Sam? They leave the call and their link stops working. What they recorded stays.')
+  await expect(button(host, 'Keep')).toBeFocused()
+  await snap(host, 'host-remove')
+  await button(host, 'Keep').click()
+  await expect(sam).toContainText('Ready')
+  await button(host, 'Remove Sam from the call').click()
+  await sam.getByRole('button', { name: 'Remove Sam', exact: true }).click()
+  await expect(sam).toContainText('Removed')
+  await heading(guest, 'This link doesn’t work')
+  await expect(button(host, 'Copy Sam’s link')).toHaveCount(0)
+  await snap(host, 'host-removed')
+  await guest.goto(link)
+  await heading(guest, 'This link doesn’t work')
+
+  await button(host, 'Copy a new link').click()
+  await expect(sam.getByRole('button')).toHaveText('Copied')
+  const renewed = await copied(host)
+  expect(renewed).not.toBe(link)
+  await expect(button(host, 'Remove Sam from the call')).toBeVisible()
+  const again = await openPage(guestBrowser, renewed)
+  await agree(again)
+  await button(again, 'Join George').click()
+  await expect(sam).toContainText('Ready')
+  // The link that was just made is the one that is copied from now on.
+  await button(host, 'Copy Sam’s link').click()
+  await expect(button(host, 'Copied')).toBeVisible()
+  expect(await copied(host)).toBe(renewed)
+
+  // It was renewed on another computer, so the one this browser remembers would be dead.
+  await host.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('link:'))!
+    localStorage.setItem(key, localStorage.getItem(key)!.replace(/.{32}$/, '0'.repeat(32)))
+  })
+  await expect(button(host, 'Copy Sam’s link')).toBeVisible()
+  await button(host, 'Copy Sam’s link').click()
+  await expect(button(host, 'Copied')).toBeVisible()
+  const fresh = await copied(host)
+  expect(fresh).not.toContain('0'.repeat(32))
+  expect((await fetch(fresh.replace('/guest/', '/guest/api/'))).status).toBe(200)
+})
+
+test('an upload that keeps failing for 5 minutes offers the files, and still goes on', async () => {
+  test.setTimeout(600 * SECONDS)
+  const { host, guest } = await startCall()
+  await record(host, guest)
+  await guest.route('**/chunks/**', (route) => route.abort())
+  await host.waitForTimeout(9 * SECONDS)
+  await button(host, 'Stop').click()
+  await button(host, 'End the call').click()
+  await heading(guest, 'Keep this open')
+  await expect(guest.getByText('Your computer is still sending it to George')).toBeVisible()
+  await expect(button(guest, 'Save the video')).toBeVisible({ timeout: 330 * SECONDS })
+  await expect(guest.getByText('The upload isn’t getting through. We’ll keep trying. If you can’t wait, save these files and send them to George.')).toBeVisible()
+  await expect(guest.getByText('Trying again')).toBeVisible()
+  await expect(guest.getByText('Your computer is still sending it to George')).toBeHidden()
+  await snap(guest, 'guest-failing')
+  await guest.evaluate(() => {
+    window.showSaveFilePicker = async () => ({ createWritable: async () => new WritableStream() })
+  })
+  await button(guest, 'Save the video').click()
+  await expect(button(guest, 'Save the video again')).toBeVisible()
+  await guest.unroute('**/chunks/**')
+  await heading(guest, /All done/)
+  await expect(guest.getByText('George has your whole recording')).toBeVisible()
+  await heading(host, 'Everything is here')
+})
+
+test('a sign-in that has run out asks to sign in again, but never during a take', async () => {
+  const { hostBrowser, host, guest } = await startCall()
+  await hostBrowser.route('**/host/api/**', (route) => route.fulfill({ status: 302, headers: { Location: 'https://sign-in.example/' } }))
+  await record(host, guest)
+  await host.waitForTimeout(3 * SECONDS)
+  await heading(host, 'Recording')
+  await button(host, 'Stop').click()
+  await button(host, 'Remove Sam from the call').click()
+  await host.getByRole('button', { name: 'Remove Sam', exact: true }).click()
+  await heading(host, 'Sign in again')
+  await snap(host, 'host-signed-out')
+  await hostBrowser.unroute('**/host/api/**')
+  await button(host, 'Sign in').click()
+  // Straight back in the call, and nobody was removed.
+  await expect(line(host, 'Sam')).toContainText('Ready')
+})

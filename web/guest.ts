@@ -84,22 +84,26 @@ async function start(): Promise<void> {
     uploading() {
       const bar = progressBar()
       const [sent, left] = [h('strong'), h('span')]
+      const lead = h('p', { className: 'lead' }, `The recording is over. Your computer is still sending it to ${hostName}. You can use other apps in the meantime.`)
+      const hint = h('p', {}, 'Keep your laptop open and plugged in. If this tab closes, open the same link again and it will pick up where it left off.')
       const stuck = saveCopies(call, hostName)
       return {
         tone: 'uploading',
         title: 'Keep this open',
         element: h('main', {},
           h('h1', { className: 'state' }, 'Keep this open'),
-          h('p', { className: 'lead' }, `The recording is over. Your computer is still sending it to ${hostName}. You can use other apps in the meantime.`),
+          lead,
           stuck.element,
           h('div', { className: 'stack push' },
             h('div', { className: 'row between' }, sent, left), bar.element,
-            h('p', {}, 'Keep your laptop open and plugged in. If this tab closes, open the same link again and it will pick up where it left off.'))),
+            hint)),
         update() {
           stuck.update()
           bar.set(call.percentSent, 'Sent')
           setText(sent, `${call.percentSent}% sent`)
-          setText(left, call.online ? minutesText(call.timeLeft.minutes()) : 'No connection. It goes on when you’re back online')
+          const isFailing = call.failing.length > 0
+          lead.hidden = hint.hidden = isFailing
+          setText(left, call.online ? (isFailing ? 'Trying again' : minutesText(call.timeLeft.minutes())) : 'No connection. It goes on when you’re back online')
         },
       }
     },

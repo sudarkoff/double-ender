@@ -21,6 +21,7 @@ export function describePerson(p: Person, state: SessionState): { what: string; 
   const since = take && p.storedToMs ? p.storedToMs - take.startedAtMs : 0
   const upload = take ? (since > 0 ? `Uploaded to ${clockText(since)}` : '') : p.done ? '' : `${percent(p)}% uploaded`
   const what = () => {
+    if (p.role === 'guest' && p.link === null) return 'Removed'
     if (!p.joined) return 'Hasn’t opened the link yet'
     if (!p.connected) return take && p.storedToMs ? 'Lost contact. Their computer goes on recording' : 'Not here'
     if (p.trouble) return TROUBLES[p.trouble]

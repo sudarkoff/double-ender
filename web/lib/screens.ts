@@ -1,3 +1,4 @@
+import type { TrackRecord } from '../../src/recorder/types.ts'
 import type { Person } from '../../src/shared/protocol.ts'
 import { type Call, isAbort } from './call.ts'
 import type { LiveCall } from './live.ts'
@@ -186,19 +187,26 @@ export function setupScreen({ call, heading, button, extra, updateExtra }: Setup
   }
 }
 
-/** Buttons for tracks that could not be uploaded. */
+/** Buttons for tracks that could not be uploaded, or that aren't getting through. */
 export function saveCopies(call: Call, sendTo: string) {
   const element = h('div', { className: 'stack' })
   const render = keyed(element)
+  type Track = TrackRecord & { isSaved?: boolean }
+  const key = (tracks: Track[]) => tracks.map((t) => `${t.trackId} ${t.isSaved}`).join()
+  const buttons = (tracks: Track[]) => h('div', { className: 'row' }, ...tracks.map((track) =>
+    action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => call.save(track), console.error)))
   return {
     element,
-    update: () =>
-      render([...call.stuck.values()].map((t) => `${t.trackId} ${t.isSaved}`).join(), () =>
-        call.stuck.size === 0 ? [] : [
-          h('p', {}, `Part of the recording couldn’t be uploaded. Save a copy of each file and send it to ${sendTo}.`),
-          h('div', { className: 'row' }, ...[...call.stuck.values()].map((track) =>
-            action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => call.save(track), console.error))),
-        ]),
+    update() {
+      const [stuck, failing] = [[...call.stuck.values()], call.failing.filter((t) => !call.stuck.has(t.trackId))]
+      render(`${key(stuck)} ${key(failing)}`, () => [
+        ...(failing.length ? [
+          h('p', { className: 'lead' }, `The upload isn’t getting through. We’ll keep trying. If you can’t wait, save these files and send them to ${sendTo}.`),
+          buttons(failing),
+        ] : []),
+        ...(stuck.length ? [h('p', {}, `Part of the recording couldn’t be uploaded. Save a copy of each file and send it to ${sendTo}.`), buttons(stuck)] : []),
+      ])
+    },
   }
 }
 

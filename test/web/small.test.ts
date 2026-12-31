@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { constraints, levelHint } from '../../web/lib/media.ts'
-import { clockText, TimeLeft } from '../../web/lib/progress.ts'
+import { clockText, Standstill, TimeLeft } from '../../web/lib/progress.ts'
 
 test('the level hint', () => {
   expect([-90, -61, -59, -31, -29, -4, -2, 0].map(levelHint)).toEqual([
@@ -41,4 +41,26 @@ test('more arriving does not make the time negative', () => {
 
 test('clock text', () => {
   expect([-5, 0, 59_999, 1_456_000, 3_661_000].map(clockText)).toEqual(['0:00', '0:00', '0:59', '24:16', '1:01:01'])
+})
+
+test('a standstill is told from progress, from having nothing to do, and from sleep', () => {
+  const still = new Standstill()
+  const minutes = (from: number, to: number, left: number) => {
+    for (let s = from * 60; s <= to * 60; s++) still.add(s * 1000, left)
+    return still.isLong
+  }
+  expect(minutes(0, 10, 0)).toBe(false)
+  expect(minutes(10, 14.9, 8)).toBe(false)
+  expect(minutes(14.9, 15.1, 8)).toBe(true)
+  // One piece got through.
+  expect(minutes(15.1, 16, 7)).toBe(false)
+  // An earlier recording was found. That is no progress.
+  expect(minutes(16, 20.2, 9)).toBe(true)
+  // The computer slept for an hour, so it gets another 5 minutes.
+  expect(minutes(80, 84.9, 9)).toBe(false)
+  expect(minutes(84.9, 85.1, 9)).toBe(true)
+  // A tab in the background is only woken once a minute.
+  still.add(86 * 60_000, 8)
+  for (let m = 87; m <= 91; m++) still.add(m * 60_000, 8)
+  expect(still.isLong).toBe(true)
 })

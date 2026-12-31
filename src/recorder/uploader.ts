@@ -93,6 +93,11 @@ export class Uploader {
     return tracks.reduce((sum, t) => sum + t.items.length + (t.finishing ? 1 : 0), 0)
   }
 
+  /** Tracks with chunks still to be sent. */
+  get unsent(): TrackRecord[] {
+    return this.#live().filter((t) => t.items.length > 0 && !this.#paused.has(t.track.sessionId)).map((t) => t.track)
+  }
+
   add(track: TrackRecord): void {
     this.#state(track)
     this.#pump(track.kind)

@@ -5,7 +5,7 @@ import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
 import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
-import { TimeLeft } from './progress.ts'
+import { Standstill, TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
 
@@ -42,6 +42,9 @@ export class Call {
   /** Tracks that the server won't take in full. The person can save and send them by hand. */
   readonly stuck = new Map<string, TrackRecord & { isSaved?: boolean }>()
   readonly timeLeft = new TimeLeft()
+  readonly #standstill = new Standstill()
+  /** Tracks that the person saved while they were still being sent. */
+  readonly #savedEarly = new Set<string>()
   readonly clock = new ServerClock()
   /** Seeing and hearing the others. The recording doesn't depend on it. */
   readonly live: LiveCall
@@ -139,6 +142,12 @@ export class Call {
     return [...this.stuck.values()].filter((t) => !t.isSaved).length
   }
 
+  /** Tracks that aren't getting through after the call. They are still being sent, but the person can save them too. */
+  get failing(): (TrackRecord & { isSaved: boolean })[] {
+    if (!this.#standstill.isLong) return []
+    return this.#recorder.uploader.unsent.map((t) => ({ ...t, isSaved: this.#savedEarly.has(t.trackId) }))
+  }
+
   /** The person this page belongs to. */
   get me() {
     return this.state?.people.find((p) => p.id === this.state?.you)
@@ -226,7 +235,8 @@ export class Call {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
     const file = await window.showSaveFilePicker({ suggestedName })
     await saveCopy(this.#store, track.trackId, await file.createWritable())
-    this.stuck.set(track.trackId, { ...track, isSaved: true })
+    if (this.stuck.has(track.trackId)) this.stuck.set(track.trackId, { ...track, isSaved: true })
+    else this.#savedEarly.add(track.trackId)
     this.#onChange()
   }
 
@@ -326,6 +336,8 @@ export class Call {
   #tick(): void {
     this.#most = this.pending ? Math.max(this.#most, this.pending) : 0
     this.timeLeft.add(this.clock.local(), this.pending)
+    // While people are in the call, nobody is waiting for the uploads.
+    this.#standstill.add(this.clock.local(), this.joined || this.takeId ? 0 : this.pending)
     this.#health.tick(this.clock.local())
     void this.#keepAwake()
     // Another tab may have closed before it had sent everything. This one can do it now.
