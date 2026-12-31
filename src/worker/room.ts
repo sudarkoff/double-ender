@@ -1,6 +1,6 @@
 import type { Backup } from '../shared/protocol.ts'
 import type { Env } from './env.ts'
-import { backupFolder, Realtime } from './realtime.ts'
+import { backupFolder, MAX_BACKUP_S, Realtime } from './realtime.ts'
 
 const TOKEN_MS = 24 * 3600_000
 const CHECK_MS = 60_000
@@ -28,6 +28,8 @@ export interface RoomOptions {
   /** The take that is running now. */
   runningTake(): string | undefined
   onBackup(): void
+  /** A backup may still be running after its take. Someone has to call `sync` again. */
+  onLoose(): void
 }
 
 /** A session's live call and its backups. Whatever fails here must not touch the recording. */
@@ -80,7 +82,7 @@ export class Room {
   }
 
   /** Makes the backups match the takes. Without `now` it looks only once a minute. */
-  sync(sessionId: string, now = false): void {
+  async sync(sessionId: string, now = false): Promise<void> {
     const takeId = this.#o.runningTake()
     const due = this.#rows().some((row) => Date.now() - row.checked_at_ms > CHECK_MS && (row.take_id === takeId || row.status !== 'stopped'))
     if (!now && !due) return
@@ -88,14 +90,27 @@ export class Room {
     if (!realtime?.canBackUp) return
     this.#queue = this.#queue.then(() => this.#sync(realtime, sessionId)).catch(console.error)
     this.#o.waitUntil(this.#queue)
+    await this.#queue
   }
 
-  /** Deletes the backups' files. */
-  async sweep(sessionId: string): Promise<void> {
+  /** Whether a backup may still be running after its take. None outlives its own time limit. */
+  get isLoose(): boolean {
+    if (!this.#realtime()?.canBackUp) return false
+    const takeId = this.#o.runningTake()
+    this.#o.sql.exec(SCHEMA)
+    const loose = this.#o.sql.exec(
+      "SELECT 1 FROM backups JOIN takes ON takes.id = take_id WHERE backups.status != 'stopped' AND take_id != ? AND record_pressed_at_ms > ?",
+      takeId ?? '', Date.now() - MAX_BACKUP_S * 1000 - 3600_000,
+    )
+    return loose.toArray().length > 0
+  }
+
+  /** Deletes the backups' files, and says whether there were any. */
+  async sweep(sessionId: string): Promise<boolean> {
     const { BACKUPS } = this.#o.env()
-    for (;;) {
+    for (let found = false; ; found = true) {
       const { objects } = await BACKUPS.list({ prefix: `${backupFolder(sessionId)}/`, limit: 1000 })
-      if (objects.length === 0) return
+      if (objects.length === 0) return found
       await BACKUPS.delete(objects.map((o) => o.key))
     }
   }
@@ -118,11 +133,16 @@ export class Room {
         console.error(error)
       }
     }
+    if (this.isLoose) this.#o.onLoose()
     if (!takeId) return
     const row = this.#rows().find((r) => r.take_id === takeId)
     this.#save({ take_id: takeId, recording_id: row?.recording_id ?? null, status: row?.status ?? 'starting', checked_at_ms: Date.now() })
     try {
-      if (row?.status === 'on' && row.recording_id && (await realtime.isRunning(row.recording_id))) return
+      if (row?.status === 'on' && row.recording_id) {
+        // When there is no answer, nothing is known to have changed.
+        const isRunning = await realtime.isRunning(row.recording_id).catch((error) => (console.error(error), true))
+        if (isRunning) return
+      }
       if (!meetingId) throw new Error('Nobody has joined the call')
       let id: string | null
       try {

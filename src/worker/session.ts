@@ -16,6 +16,7 @@ export type Answer<T = object> = ({ ok: true } & T) | Refusal
 /** Changes that come after the manifest are gathered for this long. A failed write is tried again after it too. */
 const REWRITE_MS = 10_000
 const SECOND_SWEEP_MS = 10 * 60_000
+const LOOSE_MS = 60_000
 /** A day of recording. Together with the number of tracks it bounds the work that wrong numbers can cause. */
 const MAX_SEQ = 21_600
 /** Each reload during a take adds two. */
@@ -129,6 +130,7 @@ export class Session extends DurableObject<Env> {
     waitUntil: (work) => this.ctx.waitUntil(work),
     runningTake: () => (this.#session().ok ? this.#runningTake()?.id : undefined),
     onBackup: () => this.#broadcast('host'),
+    onLoose: () => this.ctx.waitUntil(this.#alarmWithin(LOOSE_MS)),
   })
 
   async create(sessionId: string, title: string, hostName: string): Promise<void> {
@@ -209,7 +211,13 @@ export class Session extends DurableObject<Env> {
     const { name } = this.#sql.exec<{ name: string }>('SELECT name FROM participants WHERE id = ?', who.participantId).one()
     try {
       const token = await this.#room.join(title, { id: who.participantId, name })
-      return token === null ? refuse(503) : { ok: true, token }
+      if (token === null) return refuse(503)
+      // Making it takes a second or two, in which the host may have put them out.
+      const now = await this.#authorize(caller)
+      const status = !now.ok ? now.status : now.revoked ? 403 : this.#sessionRow().ended ? 409 : null
+      if (status === null) return { ok: true, token }
+      this.#room.putOut(who.participantId)
+      return refuse(status)
     } catch (error) {
       console.error(error)
       return refuse(502)
@@ -350,15 +358,20 @@ export class Session extends DurableObject<Env> {
     const session = this.#session()
     if (!session.ok) {
       if (session.status !== 410) return
+      let again = this.#room.isLoose
       try {
-        await this.#enqueue(() => this.#sweep())
+        await this.#room.sync(this.#sessionRow().id, true)
+        again = (await this.#enqueue(() => this.#sweep())) || again
       } catch (error) {
         // Cloudflare gives up on an alarm that keeps failing, so a new one is set instead.
         console.error(error)
-        await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
+        again = true
       }
+      // A backup's file can come some time after its end.
+      if (again) await this.#alarmWithin(SECOND_SWEEP_MS)
       return
     }
+    if (this.#room.isLoose) await this.#room.sync(session.sessionId, true)
     for (const { id } of this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE handled < changes').toArray()) {
       await this.#updateManifest(id)
     }
@@ -612,9 +625,9 @@ export class Session extends DurableObject<Env> {
     return this.#sql.exec<{ sha256: string }>(query, trackId, seq).toArray()[0]?.sha256
   }
 
-  #enqueue(work: () => Promise<void>): Promise<void> {
+  #enqueue<T>(work: () => Promise<T>): Promise<T> {
     const run = this.#queue.then(work)
-    this.#queue = run.catch(() => {})
+    this.#queue = run.then(() => {}, () => {})
     return run
   }
 
@@ -641,7 +654,7 @@ export class Session extends DurableObject<Env> {
   }
 
   async #rewriteLater(): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + REWRITE_MS)
+    await this.#alarmWithin(REWRITE_MS)
   }
 
   async #writeManifest(sessionId: string, takeId: string): Promise<void> {
@@ -713,15 +726,22 @@ export class Session extends DurableObject<Env> {
     }
   }
 
-  async #sweep(): Promise<void> {
+  /** Sets the alarm, unless it goes off sooner anyway. */
+  async #alarmWithin(ms: number): Promise<void> {
+    const [set, wanted] = [await this.ctx.storage.getAlarm(), Date.now() + ms]
+    if (set === null || set > wanted) await this.ctx.storage.setAlarm(wanted)
+  }
+
+  /** Deletes all files, and says whether there was a backup among them. */
+  async #sweep(): Promise<boolean> {
     const sessionId = this.#sql.exec<{ id: string }>('SELECT id FROM session').one().id
-    await this.#room.sweep(sessionId)
+    const hadBackup = await this.#room.sweep(sessionId)
     const takes = this.#sql.exec<TakeRow>('SELECT * FROM takes').toArray()
     const manifests = takes.map((row) => manifestKey(this.#load(sessionId, row)))
     if (manifests.length > 0) await this.env.BUCKET.delete(manifests)
     for (;;) {
       const { objects } = await this.env.BUCKET.list({ prefix: `rec/${sessionId}/`, limit: 1000 })
-      if (objects.length === 0) return
+      if (objects.length === 0) return hadBackup
       await this.env.BUCKET.delete(objects.map((o) => o.key))
     }
   }

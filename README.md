@@ -34,7 +34,7 @@ You host it yourself on Cloudflare: a Worker, a Durable Object for each session,
 You need Node, a Cloudflare account and a domain on it.
 
 1. Make two private R2 buckets, `double-ender-recordings` for the recordings and `double-ender-backups` for the backup of the call.
-2. Under Realtime, make a RealtimeKit app. Give it a preset called `speaker` that may send and receive audio and video.
+2. Under Realtime, make a RealtimeKit app. Give it a preset called `speaker` that may send and receive audio and video, with simulcast turned on. Without simulcast the call sends the full camera picture and competes with the uploads.
 3. Make a Cloudflare API token that can edit Realtime, and an R2 token that can read and write only the backup bucket.
 4. Set these with `npx wrangler secret put <name>`:
 

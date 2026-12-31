@@ -13,8 +13,8 @@ export interface Other {
 }
 
 export interface LiveCallOptions {
-  /** Asks our server for a token. */
-  token(): Promise<string>
+  /** Asks our server for a token. Null when it has no call to join. */
+  token(): Promise<string | null>
   load?: () => Promise<Sdk>
   onChange(): void
   /** How well what this computer sends gets through. */
@@ -43,7 +43,7 @@ export class LiveCall {
   #busy = false
   #failures = 0
   #timer: ReturnType<typeof setTimeout> | undefined
-  /** Put out by the host, so it must not come back by itself. */
+  /** Put out by the host, or there is no call. It must not come back by itself. */
   #isOut = false
 
   constructor(options: LiveCallOptions) {
@@ -59,6 +59,9 @@ export class LiveCall {
       this.#failures = 0
       clearTimeout(this.#timer)
       this.#timer = undefined
+      // At once, because the SDK can take long to answer and the camera's light would stay on.
+      this.#drop()
+      this.#set('off')
     }
     void this.#work()
   }
@@ -110,8 +113,15 @@ export class LiveCall {
       }, JOIN_TIMEOUT_MS)
     })
     const connect = async () => {
-      const [sdk, authToken] = await Promise.all([(this.#o.load ?? loadSdk)(), this.#o.token()])
+      // The token comes last, because the server times them so that no two people come in at the same moment.
+      const sdk = await (this.#o.load ?? loadSdk)()
       if (isLate) return
+      const authToken = await this.#o.token()
+      if (isLate) return
+      if (authToken === null) {
+        this.#isOut = true
+        return
+      }
       const meeting = await sdk.init({
         authToken,
         defaults: { audio: false, video: false, autoSwitchAudioDevice: false },
@@ -181,7 +191,10 @@ export class LiveCall {
     const [audio, video] = [media.getAudioTracks()[0]?.clone(), media.getVideoTracks()[0]?.clone()]
     this.#clones = [audio, video].filter((t) => t !== undefined)
     this.#sent = media
+    // The SDK would open any other microphone when this one ends, and the others would hear what isn't recorded.
+    audio?.addEventListener('ended', (event) => event.stopImmediatePropagation())
     if (audio) await self.enableAudio(audio)
+    if (meeting !== this.#meeting) return
     if (video) await self.enableVideo(video)
     // The SDK keeps its errors to itself.
     if (meeting === this.#meeting && ((audio && !self.audioEnabled) || (video && !self.videoEnabled))) throw new Error('The call didn’t take the camera or microphone')

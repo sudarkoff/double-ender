@@ -1,4 +1,4 @@
-import { runInDurableObject } from 'cloudflare:test'
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { call, connect, host, json, newSession } from './client.ts'
@@ -139,4 +139,67 @@ test('deleting a session stops a running backup', async () => {
   await expect.poll(backupOf(me)).toBe('on')
   await json(host(`/${sessionId}`, 'DELETE'))
   await expect.poll(() => api.recordings.get('recording-1')).toBe('UPLOADED')
+})
+
+const failing = (c: { path: string }) => (c.path.startsWith('/recordings') ? new Response('No', { status: 500 }) : undefined)
+
+test('one that may be running is looked for until the answer is clear', async () => {
+  const { me, session } = await inCall()
+  api.answer = (c) => {
+    if (c.method === 'POST' && c.path === '/recordings') api.recordings.set('recording-1', 'RECORDING')
+    return failing(c)
+  }
+  me.send({ type: 'start' })
+  await expect.poll(backupOf(me)).toBe('failed')
+  me.send({ type: 'stop' })
+  await expect.poll(() => api.to('GET', /active-recording/).length).toBeGreaterThan(1)
+  api.answer = undefined
+  await later(session)
+  await me.state()
+  await expect.poll(() => api.recordings.get('recording-1')).toBe('UPLOADED')
+})
+
+test('a check that fails changes nothing', async () => {
+  const { me, session } = await inCall()
+  me.send({ type: 'start' })
+  await expect.poll(backupOf(me)).toBe('on')
+  api.answer = failing
+  await later(session)
+  await me.state()
+  await expect.poll(() => api.to('GET', /^\/recordings\/recording-1$/)).toHaveLength(1)
+  expect((await me.state()).backup).toBe('on')
+  expect(api.to('POST', /^\/recordings$/)).toHaveLength(1)
+})
+
+test('a Stop that failed is sent again although everyone has left', async () => {
+  const { me, sam, session } = await inCall()
+  me.send({ type: 'start' })
+  await expect.poll(backupOf(me)).toBe('on')
+  api.answer = failing
+  me.send({ type: 'stop' })
+  await expect.poll(() => api.to('PUT', /recordings/)).toHaveLength(1)
+  for (const { socket } of [me, sam]) socket.close()
+  api.answer = undefined
+  await later(session)
+  await expect.poll(() => runDurableObjectAlarm(session)).toBe(true)
+  await expect.poll(() => api.recordings.get('recording-1')).toBe('UPLOADED')
+})
+
+test('after a delete, a failed Stop is sent again, and a file that comes late is deleted too', async () => {
+  const { sessionId, me, session } = await inCall()
+  me.send({ type: 'start' })
+  await expect.poll(backupOf(me)).toBe('on')
+  api.answer = failing
+  await json(host(`/${sessionId}`, 'DELETE'))
+  await expect.poll(() => api.to('PUT', /recordings/)).toHaveLength(1)
+  api.answer = undefined
+  await later(session)
+  expect(await runDurableObjectAlarm(session)).toBe(true)
+  expect(api.recordings.get('recording-1')).toBe('UPLOADED')
+  await env.BACKUPS.put(`call/${sessionId}/late.mp4`, 'late')
+  expect(await runDurableObjectAlarm(session)).toBe(true)
+  expect((await env.BACKUPS.list({ prefix: `call/${sessionId}/` })).objects).toEqual([])
+  // Once nothing was left to do, it stops.
+  await runDurableObjectAlarm(session)
+  expect(await runDurableObjectAlarm(session)).toBe(false)
 })

@@ -3,13 +3,21 @@ import type { Env } from './env.ts'
 const TIMEOUT_MS = 10_000
 const PRESET = 'speaker'
 /** Longer than any take should be, so that a forgotten backup can't cost much. */
-const MAX_BACKUP_S = 6 * 3600
+export const MAX_BACKUP_S = 6 * 3600
 const BACKUP_BUCKET = 'double-ender-backups'
 
 /** Where a session's backups are in their bucket. */
 export const backupFolder = (sessionId: string) => `call/${sessionId}`
 
 /** RealtimeKit's REST API: who is in a call, and recording it. */
+class RequestError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
 export class Realtime {
   readonly #account: string
   readonly #app: string
@@ -76,11 +84,7 @@ export class Realtime {
 
   /** The backup that is running now, if any. */
   async activeBackup(meetingId: string): Promise<string | null> {
-    try {
-      return (await this.#request<{ id: string } | null>('GET', `/recordings/active-recording/${meetingId}`))?.id ?? null
-    } catch {
-      return null
-    }
+    return (await this.#find<{ id: string }>(`/recordings/active-recording/${meetingId}`))?.id ?? null
   }
 
   async stopBackup(id: string): Promise<void> {
@@ -88,8 +92,18 @@ export class Realtime {
   }
 
   async isRunning(id: string): Promise<boolean> {
-    const { status } = await this.#request<{ status: string }>('GET', `/recordings/${id}`)
-    return ['INVOKED', 'RECORDING', 'PAUSED'].includes(status)
+    const recording = await this.#find<{ status: string }>(`/recordings/${id}`)
+    return recording !== null && ['INVOKED', 'RECORDING', 'PAUSED'].includes(recording.status)
+  }
+
+  /** Null only when RealtimeKit says that there is no such thing. */
+  async #find<T>(path: string): Promise<T | null> {
+    try {
+      return await this.#request<T>('GET', path)
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 404) return null
+      throw error
+    }
   }
 
   async #request<T>(method: string, path: string, body?: object): Promise<T> {
@@ -101,7 +115,7 @@ export class Realtime {
     })
     const text = await response.text()
     // An answer that worked may hold a token, so only failures are quoted.
-    if (!response.ok) throw new Error(`RealtimeKit ${method} ${path}: ${response.status} ${text.slice(0, 300)}`)
+    if (!response.ok) throw new RequestError(response.status, `RealtimeKit ${method} ${path}: ${response.status} ${text.slice(0, 300)}`)
     return text ? (JSON.parse(text) as { data: T }).data : (undefined as T)
   }
 }

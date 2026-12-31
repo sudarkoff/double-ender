@@ -259,9 +259,11 @@ export class Call {
     }
   }
 
-  async #callToken(): Promise<string> {
+  async #callToken(): Promise<string | null> {
     const { sessionId, secret } = this.member!
     const response = await fetch(`/api/s/${sessionId}/call`, { method: 'POST', headers: { Authorization: `Bearer ${secret}` } })
+    // It isn't set up, so people meet in another app.
+    if (response.status === 503) return null
     if (!response.ok) throw new Error(`No token for the live call: ${response.status}`)
     return ((await response.json()) as { token: string }).token
   }

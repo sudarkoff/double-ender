@@ -94,3 +94,15 @@ test.each(['end', 'delete'])('empties the call on %s, even if RealtimeKit fails'
   } else await json(host(`/${sessionId}`, 'DELETE'))
   await expect.poll(() => api.to('POST', /active-session\/kick-all$/)).toHaveLength(1)
 })
+
+test('someone who is put out while their token is made does not get it', async () => {
+  const { sessionId, guest } = await newSession()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  api.answer = (c) => (c.path.endsWith('/participants') ? promise.then(() => undefined) : undefined)
+  const joining = join(guest)
+  await expect.poll(() => api.to('POST', /participants$/)).toHaveLength(1)
+  await json(host(`/${sessionId}/invites/${guest.participantId}`, 'DELETE'))
+  resolve()
+  expect((await joining).status).toBe(403)
+  await expect.poll(() => api.to('DELETE', new RegExp(`/participants/person-${guest.participantId}$`))).toHaveLength(1)
+})

@@ -10,11 +10,12 @@ class Emitter {
     for (const handler of this.handlers.get(event) ?? []) handler(...args)
   }
 }
-class Track {
+class Track extends EventTarget {
   stopped = false
   copies: Track[] = []
   readonly kind: string
   constructor(kind: string) {
+    super()
     this.kind = kind
   }
   clone() {
@@ -61,8 +62,9 @@ class Meeting {
 let inits: Record<string, any>[]
 let meetings: Meeting[]
 let makeMeeting: () => Promise<Meeting>
-let token: () => Promise<string>
+let token: () => Promise<string | null>
 let scores: object[]
+let load: () => Promise<void>
 let live: LiveCall
 beforeEach(() => {
   vi.useFakeTimers()
@@ -70,17 +72,18 @@ beforeEach(() => {
   meetings = []
   scores = []
   token = async () => 'token'
+  load = async () => {}
   makeMeeting = async () => new Meeting()
   live = new LiveCall({
     token: () => token(),
-    load: async () => ({
+    load: () => load().then(() => ({
       init: async (options: object) => {
         inits.push(options)
         const meeting = await makeMeeting()
         meetings.push(meeting)
         return meeting as never
       },
-    }),
+    })),
     onChange: () => {},
     onScore: (score) => scores.push(score),
   })
@@ -236,6 +239,61 @@ test('shows each other person once, as the newest of their pages, and nobody we 
   use(null)
   await settle()
   expect(live.others.size).toBe(0)
+})
+
+test('asks for the token last, because the server times when people come in', async () => {
+  const loading = Promise.withResolvers<void>()
+  load = () => loading.promise
+  let asked = false
+  token = async () => ((asked = true), 'token')
+  use(new Devices())
+  await settle(1000)
+  expect(asked).toBe(false)
+  loading.resolve()
+  await settle()
+  expect(live.state).toBe('on')
+})
+
+test('stays off, without trying again, when there is no call to join', async () => {
+  let asked = 0
+  token = async () => (asked++, null)
+  use(new Devices())
+  await settle(120_000)
+  expect(live.state).toBe('off')
+  expect(asked).toBe(1)
+})
+
+test('lets go of the camera at once, although the call is slow to answer', async () => {
+  const devices = new Devices()
+  makeMeeting = async () => {
+    const meeting = new Meeting()
+    meeting.self.enableVideo = () => new Promise(() => {})
+    return meeting
+  }
+  use(devices)
+  await settle()
+  use(null)
+  expect([...devices.video.copies, ...devices.audio.copies].map((c) => c.stopped)).toEqual([true, true])
+  expect(meetings[0]!.left).toBe(1)
+  expect(live.state).toBe('off')
+})
+
+test('does not let the SDK open another microphone when this one is unplugged', async () => {
+  const devices = new Devices()
+  let sdkHeard = false
+  makeMeeting = async () => {
+    const meeting = new Meeting()
+    const { enableAudio } = meeting.self
+    meeting.self.enableAudio = async (track) => {
+      track.addEventListener('ended', () => (sdkHeard = true))
+      await enableAudio(track)
+    }
+    return meeting
+  }
+  use(devices)
+  await settle()
+  devices.audio.copies[0]!.dispatchEvent(new Event('ended'))
+  expect(sdkHeard).toBe(false)
 })
 
 test('passes on how well our own picture and sound get through', async () => {

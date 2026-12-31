@@ -12,11 +12,11 @@ const SILENT_MS = 15_000
 /** Decides when the video uploads have to make room for the call. */
 export class CallHealth {
   readonly #onHold: (hold: boolean) => void
-  readonly #bad = new Set<string>()
+  /** The last score of each kind. */
+  readonly #last = new Map<string, { isBad: boolean; atMs: number }>()
   #wasBad = false
   /** When it last turned from good to bad or back. */
   #sinceMs = 0
-  #lastMs = 0
   #held = false
 
   constructor(onHold: (hold: boolean) => void) {
@@ -24,10 +24,9 @@ export class CallHealth {
   }
 
   add({ kind, score, lossPercent }: Score, nowMs: number): void {
-    this.#lastMs = nowMs
-    if (score < 5 || lossPercent > 5) this.#bad.add(kind)
-    else this.#bad.delete(kind)
-    const isBad = this.#bad.size > 0
+    this.tick(nowMs)
+    this.#last.set(kind, { isBad: score < 5 || lossPercent > 5, atMs: nowMs })
+    const isBad = this.#isBad
     if (isBad !== this.#wasBad) this.#sinceMs = nowMs
     this.#wasBad = isBad
     if (nowMs - this.#sinceMs >= (isBad ? HOLD_AFTER_MS : RELEASE_AFTER_MS)) this.#hold(isBad)
@@ -35,11 +34,20 @@ export class CallHealth {
 
   /** Without news nothing may stay on hold. */
   tick(nowMs: number): void {
-    if (nowMs - this.#lastMs >= SILENT_MS) this.reset()
+    for (const [kind, { atMs }] of this.#last) if (nowMs - atMs >= SILENT_MS) this.#last.delete(kind)
+    if (this.#last.size === 0 || (this.#wasBad && !this.#isBad)) this.#settle()
   }
 
   reset(): void {
-    this.#bad.clear()
+    this.#last.clear()
+    this.#settle()
+  }
+
+  get #isBad(): boolean {
+    return [...this.#last.values()].some((s) => s.isBad)
+  }
+
+  #settle(): void {
     this.#wasBad = false
     this.#hold(false)
   }

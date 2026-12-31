@@ -56,6 +56,21 @@ test('good sound does not hide a bad picture', () => {
   expect(holds).toEqual([true])
 })
 
+test('lets go when all scores stop while it was getting better', () => {
+  at({ score: 1 }, 0, 5)
+  at({}, 6)
+  health.tick(21_000)
+  expect(holds).toEqual([true, false])
+})
+
+test('a kind whose scores stop no longer counts, although others go on', () => {
+  at({ score: 1 }, 0, 5)
+  for (let s = 6; s < 20; s++) at({ kind: 'audio' }, s)
+  expect(holds).toEqual([true])
+  at({ kind: 'audio' }, 20)
+  expect(holds).toEqual([true, false])
+})
+
 test('reset lets go, and says so only once', () => {
   at({ score: 1 }, 0, 5)
   health.reset()

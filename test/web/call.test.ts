@@ -227,7 +227,7 @@ test('it is also left when this person joins in another window', async () => {
 })
 
 test('without the live call everything is recorded all the same, and the page can say so', async () => {
-  vi.stubGlobal('fetch', async (url: string) => new Response('No', { status: url.endsWith('/call') ? 503 : 200 }))
+  vi.stubGlobal('fetch', async (url: string) => new Response('No', { status: url.endsWith('/call') ? 502 : 200 }))
   const call = await inCall()
   expect(call.isCallDown).toBe(false)
   state(take('t1'))
