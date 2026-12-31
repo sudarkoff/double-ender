@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { TrackRecord } from '../recorder/types.ts'
-import { CLOSED, type Command, CONSENT, type Person, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
+import { CLOSED, type Command, CONSENT, type Person, type PersonStats, type Picture, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
 import type { Env } from './env.ts'
 import { readMessage } from './message.ts'
 import { Room } from './room.ts'
@@ -105,6 +105,22 @@ interface Attachment {
   trouble: Trouble | null
   /** It is closing, so its person counts as away. */
   gone: boolean
+}
+
+/** The settings come from a browser, so they can be anything. */
+function readPicture(settings: string | null): Picture | null {
+  const { width, height, frameRate } = (JSON.parse(settings ?? '{}') as { video?: Partial<Record<string, unknown>> }).video ?? {}
+  return typeof width === 'number' && typeof height === 'number' ? { width, height, frameRate: typeof frameRate === 'number' ? frameRate : 0 } : null
+}
+
+/** How many chunks of a track are known to exist. */
+const expected = (t: TrackRow) => Math.max(t.reported_seq, t.last_seq, t.stored - 1) + 1
+
+/** A take can go on long after everyone's computers are gone, so its length is that of the recordings. */
+function lengthMs(take: TakeRow, tracks: TrackRow[]): number {
+  const ends = tracks.filter((t) => t.take_id === take.id && expected(t) > 0).map((t) =>
+    (t.stored_to_ms ?? t.started_at_ms ?? take.record_pressed_at_ms) + (expected(t) - t.stored) * CHUNK_SECONDS * 1000)
+  return Math.max(0, Math.min(take.stopped_at_ms!, Math.max(0, ...ends)) - take.record_pressed_at_ms)
 }
 
 const refuse = (status: Refusal['status']): Refusal => ({ ok: false, status })
@@ -470,6 +486,21 @@ export class Session extends DurableObject<Env> {
     return { ok: true, sessionId, title, ended, takes, createdAtMs, chunks: sum((p) => p.chunks), stored: sum((p) => p.stored) }
   }
 
+  /** The numbers of what has arrived. They take reading every chunk, so they aren't part of the state. */
+  async stats(): Promise<Answer<{ people: PersonStats[] }>> {
+    const session = this.#session()
+    if (!session.ok) return session
+    const people = this.#sql
+      .exec<{ id: string; name: string; bytes: number; settings: string | null }>(
+        `SELECT p.id, p.name, sum(c.bytes) AS bytes,
+           (SELECT settings FROM tracks WHERE participant_id = p.id AND kind = 'cam' AND stored > 0 ORDER BY rowid DESC LIMIT 1) AS settings
+         FROM participants p JOIN tracks t ON t.participant_id = p.id JOIN chunks c ON c.track_id = t.id
+         GROUP BY p.id ORDER BY p.rowid`)
+      .toArray()
+      .map(({ settings, ...p }) => ({ ...p, picture: readPicture(settings) }))
+    return { ok: true, people }
+  }
+
   /** Opens a browser's socket. */
   override async fetch(request: Request): Promise<Response> {
     const [, secret = '', page = ''] = (request.headers.get('Sec-WebSocket-Protocol') ?? '').split(',').map((part) => part.trim())
@@ -602,7 +633,6 @@ export class Session extends DurableObject<Env> {
       .map((p): Person => {
         const mine = tracks.filter((t) => t.participant_id === p.id)
         const cams = mine.filter((t) => t.kind === 'cam')
-        const expected = (t: TrackRow) => Math.max(t.reported_seq, t.last_seq, t.stored - 1) + 1
         // A browser reports the end only after sending all it has, so what is missing then is lost.
         const isIn = (take: TakeRow) => {
           const parts = mine.filter((t) => t.take_id === take.id && (t.ended === null || expected(t) > 0))
@@ -633,7 +663,7 @@ export class Session extends DurableObject<Env> {
       you,
       ended: session.ended === 1,
       take: running ? { id: running.id, startedAtMs: running.record_pressed_at_ms } : null,
-      takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds })),
+      takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds, startedAtMs: t.record_pressed_at_ms, durationMs: lengthMs(t, tracks) })),
       people,
       backup: this.#room.backup,
     }

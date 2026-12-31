@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { button, fetchTakes, heading, joinAsGuest, newSession, record, SECONDS, test } from './helpers.ts'
+import { button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, record, SECONDS, test } from './helpers.ts'
 
 test.skip(process.platform !== 'darwin', 'The small disk is a Mac disk image')
 
@@ -13,7 +13,7 @@ test('a disk that fills up during a take loses nothing', async ({}, info) => {
   execFileSync('hdiutil', ['attach', '-quiet', image, '-mountpoint', disk, '-nobrowse'])
   try {
     const { host, sessionId, links: [link] } = await newSession('Sam')
-    await button(host, 'Join').click()
+    await joinAsHost(host)
     const { guest, guestBrowser } = await joinAsGuest('guest', link!, undefined, join(disk, 'profile'))
     await record(host, guest)
     await host.waitForTimeout(10 * SECONDS)

@@ -99,7 +99,7 @@ test('someone who is not there is not in the take, and someone who comes later i
   const first = (await george.state()).take!.id
   george.send({ type: 'stop' })
   await recordAll(session, h, first)
-  await expect.poll(async () => (await george.state()).takes).toEqual([{ id: first, status: 'complete', missingSeconds: 0 }])
+  await expect.poll(async () => (await george.state()).takes).toEqual([{ id: first, status: 'complete', missingSeconds: 0, startedAtMs: expect.any(Number), durationMs: expect.any(Number) }])
 
   george.send({ type: 'start' })
   const second = (await george.state()).take!.id
@@ -173,7 +173,7 @@ test('a chunk that was announced but never came is missing, with no need for Fin
     await session.completeTrack(h, { ...t, ended: 'interrupted', lastSeq: 0 })
   }
   george.send({ type: 'stop' })
-  await expect.poll(async () => (await george.state()).takes).toEqual([{ id: takeId, status: 'partial', missingSeconds: 8 }])
+  await expect.poll(async () => (await george.state()).takes).toEqual([{ id: takeId, status: 'partial', missingSeconds: 8, startedAtMs: expect.any(Number), durationMs: expect.any(Number) }])
 })
 
 test("a chunk updates the host's page only, and nobody can report another person's", async () => {

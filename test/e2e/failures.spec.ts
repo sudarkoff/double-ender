@@ -45,6 +45,12 @@ test('a guest’s browser is killed with pieces unsent: the host can finish with
   await heading(host, /^Missing \d+ seconds$|^Incomplete$/)
   const [partial] = await fetchTakes(sessionId)
   expect(partial!.manifest).toMatchObject({ status: 'partial' })
+  // What is there is shown, and so is what is still to come.
+  await expect(host.locator('.facts').first()).toContainText('Take 1')
+  await expect(host.getByRole('progressbar', { name: 'Sam' })).toBeVisible()
+  await expect(host.getByRole('progressbar', { name: 'George' })).toHaveCount(0)
+  let asked = 0
+  host.on('request', (request) => void (asked += Number(request.url().endsWith('/stats'))))
 
   const again = await openPage(await openBrowser('guest'), link)
   await heading(again, /All done/)
@@ -54,6 +60,10 @@ test('a guest’s browser is killed with pieces unsent: the host can finish with
   const [take] = await fetchTakes(sessionId)
   expect(take!.report.match(/missing: none/g)).toHaveLength(4)
   await heading(host, 'Incomplete')
+  await expect(host.getByRole('progressbar')).toHaveCount(0)
+  // Once when the rest was in, and not with each piece of it.
+  expect(asked).toBeGreaterThan(0)
+  expect(asked).toBeLessThan(4)
 })
 
 test('when the host deletes the session, the guest’s computer keeps nothing', async ({ request }) => {

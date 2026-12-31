@@ -1,4 +1,4 @@
-import type { Person, SessionState, Summary, Trouble } from '../../src/shared/protocol.ts'
+import type { Person, Picture, SessionState, Summary, TakeSummary, Trouble } from '../../src/shared/protocol.ts'
 import { clockText } from './progress.ts'
 
 export const TROUBLES: Record<Trouble, string> = {
@@ -32,11 +32,14 @@ export function describePerson(p: Person, state: SessionState): { what: string; 
   return { what: what(), upload }
 }
 
+const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
+const missingText = (seconds: number) => (seconds < 120 ? count(seconds, 'second') : count(Math.round(seconds / 60), 'minute'))
+
 /** The badge in the list of sessions. */
 export function describeSession(s: Summary): { text: string; tone: string } {
   if (s.takes.some((t) => t.status === 'waiting')) return { text: `Uploading ${percent(s)}%`, tone: 'uploading' }
   const missing = s.takes.reduce((sum, t) => sum + t.missingSeconds, 0)
-  if (missing > 0) return { text: missing < 120 ? `Missing ${missing} seconds` : `Missing ${Math.round(missing / 60)} minutes`, tone: 'missing' }
+  if (missing > 0) return { text: `Missing ${missingText(missing)}`, tone: 'missing' }
   if (s.takes.some((t) => t.status === 'partial')) return { text: 'Incomplete', tone: 'missing' }
   if (s.takes.length > 0) return { text: 'Complete', tone: 'done' }
   return { text: s.ended ? 'Nothing recorded' : 'Ready to record', tone: 'calm' }
@@ -103,3 +106,40 @@ export function guestScreen(v: GuestView): GuestScreen {
 export function mustSignIn(v: { isSignedOut: boolean; takeId: string | null; pending: number; state: Pick<SessionState, 'take' | 'ended'> | undefined }): boolean {
   return v.isSignedOut && !v.takeId && !v.state?.take && !(v.state?.ended && v.pending > 0)
 }
+
+/** Whether opening the session shows the guests' links before the camera and microphone. */
+export const opensOnLinks = (state: SessionState) => !state.take && !state.ended && state.people.some((p) => p.role === 'guest')
+
+/** 42 minutes, or 6 seconds for a short one. */
+export function lengthText(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return count(seconds, 'second')
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return count(minutes, 'minute')
+  return [count(Math.floor(minutes / 60), 'hour'), minutes % 60 && count(minutes % 60, 'minute')].filter(Boolean).join(' ')
+}
+
+export const totalLength = (takes: TakeSummary[]) => takes.reduce((sum, t) => sum + t.durationMs, 0)
+
+export function sizeText(bytes: number): string {
+  const mb = Math.max(1, Math.round(bytes / 1e6))
+  return mb < 1000 ? `${mb} MB` : `${(bytes / 1e9).toFixed(1)} GB`
+}
+
+export function takeLength(t: TakeSummary): string {
+  const problem = t.missingSeconds > 0 ? `missing ${missingText(t.missingSeconds)}` : t.status === 'partial' && 'incomplete'
+  return [clockText(t.durationMs), problem].filter(Boolean).join(', ')
+}
+
+/** 1080p, 30 fps. */
+export function pictureText(picture: Picture | null): string {
+  if (!picture) return ''
+  const { width, height, frameRate } = picture
+  return [`${Math.min(width, height)}p`, frameRate > 0 && `${Math.round(frameRate)} fps`].filter(Boolean).join(', ')
+}
+
+const dayText = (ms: number) => new Date(ms).toLocaleDateString('en', { month: 'long', day: 'numeric' })
+export const timeText = (ms: number) => `${dayText(ms)}, ${new Date(ms).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`
+
+/** When it was recorded. Until then, when it was created. */
+export const sessionDate = ({ takes, createdAtMs }: Summary) => (takes[0] ? dayText(takes[0].startedAtMs) : `Created ${dayText(createdAtMs)}`)

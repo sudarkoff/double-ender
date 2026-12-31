@@ -92,7 +92,7 @@ test('links and browser secrets open no host route', async () => {
   const routes: [string, string][] = [
     ['GET', ''], ['POST', ''], ['POST', `/${sessionId}/join`], ['POST', `/${sessionId}/invites`],
     ['POST', `/${sessionId}/invites/${guest.participantId}`], ['DELETE', `/${sessionId}/invites/${guest.participantId}`],
-    ['POST', `/${sessionId}/finish`], ['DELETE', `/${sessionId}`],
+    ['POST', `/${sessionId}/finish`], ['GET', `/${sessionId}/stats`], ['DELETE', `/${sessionId}`],
   ]
   for (const wrong of [token, george.secret, guest.secret, ''])
     for (const [method, path] of routes)

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Person, SessionState, Summary } from '../../src/shared/protocol.ts'
-import { describePerson, describeSession, guestScreen, joinNames, minutesText, mustSignIn } from '../../web/lib/describe.ts'
+import { describePerson, describeSession, guestScreen, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength } from '../../web/lib/describe.ts'
 
 const sam: Person = {
   id: 'p', role: 'guest', name: 'Sam', joined: true, connected: true, ready: true, headphones: true, trouble: null,
@@ -26,7 +26,7 @@ test('what the host reads about a person', () => {
 })
 
 test('the badge of a session', () => {
-  const take = (status: Summary['takes'][0]['status'], missingSeconds = 0) => ({ id: 't', status, missingSeconds })
+  const take = (status: Summary['takes'][0]['status'], missingSeconds = 0) => ({ id: 't', status, missingSeconds, startedAtMs: 0, durationMs: 0 })
   const badge = (over: Partial<Summary>) =>
     describeSession({ sessionId: 's', title: 't', createdAtMs: 0, ended: false, takes: [], chunks: 0, stored: 0, ...over }).text
   expect(badge({})).toBe('Ready to record')
@@ -95,4 +95,40 @@ test('signing in again waits for whatever must not be hidden', () => {
   expect(mustSignIn({ ...calm, state: state({ take: { id: 't', startedAtMs: 0 } }) })).toBe(false)
   expect(mustSignIn({ ...calm, state: state({ ended: true }), pending: 3 })).toBe(false)
   expect(mustSignIn({ ...calm, state: state({ ended: true }) })).toBe(true)
+})
+
+test('lengths and sizes', () => {
+  expect([0, 1000, 6400, 59_900, 60_000, 89_000, 2_530_000, 3_580_000, 3_600_000, 7_260_000, 7_320_000].map(lengthText)).toEqual([
+    '0 seconds', '1 second', '6 seconds', '1 minute', '1 minute', '1 minute', '42 minutes', '1 hour', '1 hour', '2 hours 1 minute', '2 hours 2 minutes',
+  ])
+  expect([0, 400_000, 12_400_000, 999_600_000, 1_900_000_000, 23_000_000_000].map(sizeText)).toEqual(['1 MB', '1 MB', '12 MB', '1.0 GB', '1.9 GB', '23.0 GB'])
+  expect(pictureText({ width: 1920, height: 1080, frameRate: 29.97 })).toBe('1080p, 30 fps')
+  expect(pictureText({ width: 640, height: 480, frameRate: 0 })).toBe('480p')
+  // A phone held upright, used as a camera.
+  expect(pictureText({ width: 1080, height: 1920, frameRate: 30 })).toBe('1080p, 30 fps')
+  expect(pictureText(null)).toBe('')
+})
+
+test('the length of a take says what is missing', () => {
+  const take = { id: 't', startedAtMs: 0, durationMs: 1_074_000, status: 'complete' as const, missingSeconds: 0 }
+  expect(takeLength(take)).toBe('17:54')
+  expect(takeLength({ ...take, status: 'partial', missingSeconds: 8 })).toBe('17:54, missing 8 seconds')
+  expect(takeLength({ ...take, status: 'partial', missingSeconds: 1 })).toBe('17:54, missing 1 second')
+  expect(takeLength({ ...take, status: 'partial' })).toBe('17:54, incomplete')
+})
+
+test('the list says when a session was recorded, or that it was only created', () => {
+  const day = (n: number) => new Date(2026, 11, n, 12).getTime()
+  const summary = { createdAtMs: day(30), takes: [] as { startedAtMs: number }[] } as Summary
+  expect(sessionDate(summary)).toBe('Created December 30')
+  expect(sessionDate({ ...summary, takes: [{ startedAtMs: day(31) }, { startedAtMs: day(32) }] as Summary['takes'] })).toBe('December 31')
+})
+
+test('the host first sees the links, unless there is something more urgent or nobody to send one to', () => {
+  const state = { take: null, ended: false, people: [{ ...sam, role: 'host' }, sam] } as unknown as SessionState
+  expect(opensOnLinks(state)).toBe(true)
+  expect(opensOnLinks({ ...state, people: state.people.slice(0, 1) })).toBe(false)
+  // Stop must stay in reach.
+  expect(opensOnLinks({ ...state, take: { id: 't', startedAtMs: 0 } })).toBe(false)
+  expect(opensOnLinks({ ...state, ended: true })).toBe(false)
 })

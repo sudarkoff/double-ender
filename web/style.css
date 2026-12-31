@@ -24,7 +24,7 @@ body {
   font: 18px/1.4 'Schibsted Grotesk Variable', system-ui, sans-serif;
 }
 .page { min-height: 100vh; padding: clamp(20px, 4vw, 48px); display: flex; flex-direction: column; gap: 28px; }
-h1 { margin: 0; font-size: clamp(40px, 5vw, 64px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800; }
+h1 { margin: 0; font-size: clamp(40px, 5vw, 64px); line-height: 1.02; overflow-wrap: anywhere; letter-spacing: -0.035em; font-weight: 800; }
 h1.state { font-size: clamp(48px, 9vw, 112px); line-height: 0.95; letter-spacing: -0.045em; }
 h1.live { font-size: clamp(48px, 7vw, 88px); line-height: 1; letter-spacing: -0.045em; }
 p { margin: 0; max-width: 40em; }
@@ -39,7 +39,7 @@ a { color: inherit; }
 .stack { display: flex; flex-direction: column; gap: 22px; }
 .split { flex: 1; display: flex; flex-wrap: wrap; gap: 48px; align-items: center; }
 .split > * { flex: 1 1 420px; }
-.name { font-weight: 700; }
+.name { font-weight: 700; overflow-wrap: anywhere; }
 .time { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 button, input, select { font: inherit; color: inherit; }
@@ -72,6 +72,19 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .people .name { flex: 0 0 110px; overflow-wrap: anywhere; }
 .people .what { flex: 1 1 220px; }
 
+.links li { padding: 16px 0; border-top: 2px solid var(--mist-deep); font-size: 20px; }
+.links { flex: none; }
+/* A button that takes you somewhere on this page. */
+.link { min-height: 44px; padding: 0; border: 0; background: transparent; text-decoration: underline; }
+
+h2 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.01em; }
+.two { display: flex; flex-wrap: wrap; gap: 28px 48px; }
+.two > * { flex: 1 1 300px; }
+.facts { list-style: none; margin: 0; padding: 0; }
+.facts li { display: grid; grid-template-columns: minmax(90px, 150px) 1fr auto; gap: 4px 24px; padding: 12px 0; border-top: 2px solid color-mix(in srgb, currentColor 35%, transparent); font-size: 19px; }
+.facts strong { overflow-wrap: anywhere; }
+.facts span:last-child { font-weight: 700; font-variant-numeric: tabular-nums; }
+
 .bar { height: 14px; border-radius: 7px; background: var(--track); overflow: hidden; }
 .bar > div { height: 100%; background: var(--fg); transition: width 0.3s; }
 .meter { flex: 1; }
@@ -91,7 +104,9 @@ legend { padding: 0; }
 .sessions { list-style: none; margin: 0; padding: 0; }
 .sessions li { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; padding: 20px 0; border-top: 2px solid var(--mist-deep); }
 .sessions a { flex: 1 1 320px; font-size: 26px; font-weight: 700; overflow-wrap: anywhere; }
-.sessions time { flex: 0 0 130px; }
+.sessions time { flex: 0 0 190px; }
+.sessions .length { flex: 0 0 150px; }
+.sessions .length:empty { display: none; }
 .badge { flex: 0 0 210px; padding: 8px 14px; border-radius: 18px; text-align: center; font-size: 17px; font-weight: 700; background: #fff; color: var(--ink); }
 .badge[data-tone='uploading'] { background: var(--yellow); }
 .badge[data-tone='done'] { background: var(--green); color: #fff; }

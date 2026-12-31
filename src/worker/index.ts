@@ -107,6 +107,8 @@ async function hostRoute(request: Request, env: Env, path: string[]): Promise<Re
     case 'POST finish':
       accept(await session.finish())
       return Response.json({})
+    case 'GET stats':
+      return Response.json({ people: accept(await session.stats()).people })
     case 'POST invites': {
       const { participantId, token } = accept(await session.invite(readText((await readJson(request)).name, 80, 'name')))
       return Response.json({ participantId, token: `${sessionId}.${token}` })

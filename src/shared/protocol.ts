@@ -29,6 +29,9 @@ export interface TakeSummary {
   id: string
   status: 'waiting' | 'complete' | 'partial'
   missingSeconds: number
+  /** When Record was pressed, in server time. */
+  startedAtMs: number
+  durationMs: number
 }
 
 export interface Person {
@@ -78,4 +81,19 @@ export interface Summary {
   takes: TakeSummary[]
   chunks: number
   stored: number
+}
+
+export interface Picture {
+  width: number
+  height: number
+  frameRate: number
+}
+
+/** What one person's recordings came to, over all takes. */
+export interface PersonStats {
+  id: string
+  name: string
+  bytes: number
+  /** Of their last recording. Null when it isn't known. */
+  picture: Picture | null
 }

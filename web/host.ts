@@ -1,8 +1,8 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
-import type { Person, SessionState, Summary } from '../src/shared/protocol.ts'
+import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
 import { Call, isSupported } from './lib/call.ts'
-import { describePerson, describeSession, joinNames, minutesText, mustSignIn } from './lib/describe.ts'
+import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, timeText, totalLength } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText, TimeLeft } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
@@ -91,14 +91,15 @@ function sessionList(sessions: Summary[]): Screen {
     const { text, tone } = describeSession(s)
     return h('li', {},
       h('a', { href: `/host/${s.sessionId}` }, s.title),
-      h('time', {}, new Date(s.createdAtMs).toLocaleDateString('en', { month: 'long', day: 'numeric' })),
+      h('time', {}, sessionDate(s)),
+      h('span', { className: 'length' }, s.takes.length > 0 && lengthText(totalLength(s.takes))),
       h('span', { className: 'badge', data: { tone } }, text))
   })
   return {
     tone: 'calm',
-    title: 'Sessions',
+    title: 'Recording Sessions',
     element: h('main', {},
-      h('div', { className: 'row between' }, h('h1', {}, 'Sessions'),
+      h('div', { className: 'row between' }, h('h1', {}, 'Recording Sessions'),
         action('New session', 'main', () => stage.show('new', newSession), console.error)),
       rows.length ? h('ul', { className: 'sessions' }, ...rows) : h('p', { className: 'lead' }, 'Make a session for your first episode, then send your guest their link.')),
   }
@@ -144,6 +145,78 @@ async function openSession(sessionId: string): Promise<void> {
   const remaining = new TimeLeft()
   const me = () => call.me
   const guests = () => call.state?.people.filter((p) => p.role === 'guest') ?? []
+
+  /** The camera and microphone come next. Until then the page is for sending the links. */
+  let isSettingUp = false
+  const allSessions = () => h('a', { className: 'name', href: '/host' }, 'All sessions')
+
+  /** One guest's line on the page with the links. It stays the same element, so that a button keeps its focus. */
+  function linkRow(id: string, name: string) {
+    const what = h('span', { className: 'what' })
+    let person: Person
+    /** The link that was last looked at, and whether this browser has it. */
+    let [link, isHere] = [undefined as string | null | undefined, true]
+    let said = ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function look(): Promise<void> {
+      const looked = (link = person.link)
+      const found = await hasLink(person)
+      if (looked !== link) return
+      isHere = found
+      update(person)
+    }
+    const say = (text: string) => {
+      said = text
+      update(person)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        said = ''
+        update(person)
+      }, 2000)
+    }
+    const button = action('', 'quiet', async () => {
+      await copyLink(sessionId, person)
+      say('Copied')
+      await look()
+    }, () => say('Couldn’t copy. Try again'))
+    function update(p: Person): void {
+      person = p
+      if (p.link !== link) void look().catch(console.error)
+      const isElsewhere = p.link !== null && !isHere
+      setText(what, describePerson(p, call.state!).what + (isElsewhere ? '. This computer doesn’t have their link. A new one replaces it.' : ''))
+      setText(button, said || (p.link && isHere ? `Copy ${name}’s link` : 'Copy a new link'))
+    }
+    return { id, element: h('li', {}, h('span', { className: 'name' }, name), what, button), update }
+  }
+
+  /** The page a session opens on. The camera is off. */
+  function share(): Screen {
+    const list = h('ul', { className: 'people links' })
+    const show = keyed(list)
+    const notice = offline()
+    let rows: ReturnType<typeof linkRow>[] = []
+    const { title } = call.state!
+    return {
+      tone: 'calm',
+      title,
+      element: h('main', {},
+        h('div', { className: 'row between' }, h('h1', {}, title), allSessions()),
+        h('p', { className: 'lead' }, 'Send each guest their link. It works until the session ends.'),
+        notice, list,
+        h('div', { className: 'row' }, action('Set up camera and mic', 'main', () => {
+          isSettingUp = true
+          render()
+        }, console.error), h('span', {}, 'When you’re ready to record'))),
+      update() {
+        show(guests().map((g) => g.id).join(), () => {
+          rows = guests().map((g) => linkRow(g.id, g.name))
+          return rows.map((r) => r.element)
+        })
+        for (const row of rows) row.update(guests().find((g) => g.id === row.id)!)
+        setText(notice, call.online ? '' : 'You’re offline. We’re reconnecting.')
+      },
+    }
+  }
 
   /** The buttons that copy the guests' links. */
   function links() {
@@ -227,12 +300,20 @@ async function openSession(sessionId: string): Promise<void> {
 
   function setup(): Screen {
     const stop = action('Stop the recording', 'quiet', () => call.command('stop'), console.error)
+    const back = action('Back to the links', 'link name', () => {
+      isSettingUp = false
+      call.backToSetup()
+    }, console.error)
     return setupScreen({
       call,
+      top: h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state!.title), back),
       heading: 'Look and sound OK?',
       button: 'Join',
       extra: stop,
-      updateExtra: () => void (stop.hidden = !call.state?.take),
+      updateExtra() {
+        stop.hidden = !call.state?.take
+        back.hidden = !opensOnLinks(call.state!)
+      },
     })
   }
 
@@ -313,7 +394,54 @@ async function openSession(sessionId: string): Promise<void> {
     }
   }
 
+  /** What was recorded, in numbers. */
+  function numbers() {
+    const element = h('div', { className: 'two' })
+    const show = keyed(element)
+    let people: PersonStats[] = []
+    let loaded = ''
+    let failedAtMs = -Infinity
+    async function load(key: string): Promise<void> {
+      loaded = key
+      try {
+        const answer = await api<{ people: PersonStats[] }>(`/${sessionId}/stats`)
+        if (loaded !== key) return
+        people = answer.people
+        render()
+      } catch (error) {
+        console.error(error)
+        // The page is fine without them, so it asks again later.
+        failedAtMs = call.clock.local()
+        loaded = ''
+      }
+    }
+    const facts = (title: string, rows: string[][]) => h('section', {}, h('h2', {}, title),
+      h('ul', { className: 'facts' }, ...rows.map(([name, what, size]) => h('li', {}, h('strong', {}, name), h('span', {}, what), h('span', {}, size)))))
+    return {
+      element,
+      /** For example "42 minutes in 2 takes, 5.7 GB". */
+      get total(): string {
+        const { takes } = call.state!
+        const length = lengthText(totalLength(takes)) + (takes.length > 1 ? ` in ${takes.length} takes` : '')
+        return [length, people.length > 0 && sizeText(people.reduce((sum, p) => sum + p.bytes, 0))].filter(Boolean).join(', ')
+      },
+      update() {
+        const { takes, people: all } = call.state!
+        if (takes.length === 0) return
+        // Not with every piece that comes late. Each answer takes reading all of them.
+        const key = JSON.stringify([takes.map((t) => [t.id, t.status]), all.map((p) => p.done)])
+        if (key !== loaded && call.clock.local() - failedAtMs > 10_000) void load(key)
+        show(JSON.stringify([takes, people]), () => [
+          facts('Takes', takes.map((t, i) => [`Take ${i + 1}`, timeText(t.startedAtMs), takeLength(t)])),
+          ...(people.length > 0 ? [facts('People', people.map((p) => [p.name, pictureText(p.picture), sizeText(p.bytes)]))] : []),
+        ])
+      },
+    }
+  }
+
   function after(): Screen {
+    const isDone = done()
+    const stats = numbers()
     const [heading, text] = [h('h1', { className: 'state' }), h('p', { className: 'lead' })]
     const [copy, notice, failure, stuck] = [links(), offline(), h('p', { className: 'notice', role: 'alert' }), saveCopies(call, 'your editor')]
     const bars = h('div', { className: 'stack' })
@@ -322,27 +450,30 @@ async function openSession(sessionId: string): Promise<void> {
     return {
       tone: !done() ? 'uploading' : badge() === 'Complete' ? 'done' : 'calm',
       title: done() ? 'All here' : 'Uploading',
-      element: h('main', {}, heading, text, notice, failure, stuck.element,
-        h('div', { className: 'stack push' }, bars,
-          h('div', { className: 'row' }, action('Record another take', 'main', () => call.command('reopen'), console.error), copy.element, finish,
-            h('a', { href: '/host' }, 'All sessions')))),
+      element: h('main', {},
+        h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state!.title), allSessions()),
+        heading, text, notice, failure, stuck.element,
+        h('div', { className: isDone ? 'stack' : 'stack push' }, isDone && stats.element, bars,
+          h('div', { className: 'row' }, action('Record another take', 'main', () => call.command('reopen'), console.error), copy.element, finish))),
       update() {
         const state = call.state!
         const waiting = state.people.filter((p) => !p.done)
         const names = joinNames(waiting.map((p) => (p.role === 'host' ? 'your computer' : p.name)))
         copy.update()
+        copy.element.hidden = isDone && badge() === 'Complete'
+        if (isDone) stats.update()
         stuck.update()
         text.hidden = call.failing.length > 0
         finish.hidden = done()
         setText(heading, done() ? (badge() === 'Complete' ? 'Everything is here' : badge()) : waiting.length ? `Waiting for ${names}` : 'Almost there')
         setText(text, done()
-          ? state.takes.length ? `${state.takes.length === 1 ? 'The take is' : 'Every take is'} ready for your editing agent.` : 'The call is over.'
+          ? state.takes.length ? `${state.takes.length === 1 ? 'The take is' : 'Every take is'} ready. ${stats.total}.` : 'The call is over.'
           : waiting.some((p) => p.role === 'guest' && !p.connected && p.link)
             ? 'Someone left before their upload was done. Send them the same link again, to open in the same browser.'
             : 'The uploads are still going. Keep this page open until your own is done.')
         const total = state.people.reduce((sum, p) => sum + p.chunks - p.stored, 0)
         remaining.add(call.clock.local(), total)
-        const people = state.people.filter((p) => p.chunks > 0).map((p) => ({ name: p.name, percent: p.done ? 100 : Math.min(99, Math.floor((100 * p.stored) / p.chunks)), done: p.done }))
+        const people = state.people.filter((p) => p.chunks > 0 && !(isDone && p.done)).map((p) => ({ name: p.name, percent: p.done ? 100 : Math.min(99, Math.floor((100 * p.stored) / p.chunks)), done: p.done }))
         const left = minutesText(remaining.minutes()).toLowerCase()
         showBars(JSON.stringify([people, left]), () => people.map(({ name, percent, done }) => {
           const bar = progressBar()
@@ -365,8 +496,10 @@ async function openSession(sessionId: string): Promise<void> {
     if (call.takeId) return stage.show(`recording ${call.takeId} ${call.media?.id}`, recording)
     if (mustSignIn({ isSignedOut, takeId: call.takeId, pending: call.pending, state })) return signInAgain()
     if (call.closed) return stage.show('elsewhere', () => message('calm', 'You opened this in another window', 'This one has stopped, and the other one goes on.', h('div', {}, action('Use this one instead', 'main', () => location.reload(), console.error))))
+    if (state && (call.joined || call.rejoining || state.take || state.ended)) isSettingUp = true
     if (!state || call.rejoining) return stage.show('connecting', () => message('calm', 'Connecting', 'If this takes long, check your internet connection.'))
-    if (state.ended) return stage.show(`after ${done()}`, after)
+    if (state.ended) return stage.show(`after ${done() && badge()}`, after)
+    if (!isSettingUp && opensOnLinks(state)) return stage.show('links', share)
     stage.show(call.joined ? `ready ${call.media?.id}` : 'setup', call.joined ? ready : setup)
   }
 

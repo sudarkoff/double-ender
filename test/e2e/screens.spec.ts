@@ -1,7 +1,8 @@
 import { expect, type Page } from '@playwright/test'
-import { agree, button, fetchTakes, heading, newSession, openPage, record, SECONDS, snap, startCall, test, URL } from './helpers.ts'
+import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
+const row = (host: Page, sessionId: string) => host.locator('.sessions li').filter({ has: host.locator(`a[href="/host/${sessionId}"]`) })
 const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
 
 test('the host removes a guest and lets them back in with a new link', async () => {
@@ -147,4 +148,74 @@ test('people in one room record without a guest', async () => {
   expect(take!.manifest).toMatchObject({ status: 'complete', participants: [{ role: 'host' }] })
   expect(take!.tracks('George', 'mic')).toHaveLength(1)
   expect(take!.tracks('George', 'cam')).toHaveLength(1)
+  // The numbers of what was recorded.
+  await expect(host.locator('.lead')).toHaveText(/^The take is ready\. \d+ seconds, \d+ MB\.$/)
+  await expect(host.locator('.facts').first()).toContainText(/Take 1.*[AP]M0:\d\d/)
+  await expect(host.locator('.facts').last()).toContainText(/George\d+p, \d+ fps\d+ MB/)
+  await snap(host, 'host-numbers')
+  await host.getByRole('link', { name: 'All sessions' }).click()
+  await heading(host, 'Recording Sessions')
+  await expect(row(host, sessionId)).toContainText(/\d+ secondsComplete/)
+  await expect(row(host, sessionId)).not.toContainText('Created')
+})
+
+test('a new session starts with the links, and the camera stays off until the host wants it', async () => {
+  const { host, hostBrowser, sessionId, links } = await newSession('Sam', 'Kim')
+  const cameras = () => host.evaluate(() => (window as unknown as Partial<TestWindow>).testStream?.getTracks().map((t) => t.readyState))
+  await heading(host, 'Automatic test, please don’t open')
+  await expect(line(host, 'Sam')).toContainText('Hasn’t opened the link yet')
+  await hostBrowser.grantPermissions(['clipboard-read', 'clipboard-write', 'camera', 'microphone'])
+  await button(host, 'Copy Kim’s link').click()
+  await expect(button(host, 'Copied')).toBeVisible()
+  expect(links).toContain(await host.evaluate(() => navigator.clipboard.readText()))
+  await expect(button(host, 'Copy Kim’s link')).toBeVisible()
+  await snap(host, 'host-links')
+  expect(await cameras()).toBeUndefined()
+
+  const { guest } = await joinAsGuest('guest', links[0]!)
+  const name = await line(host, 'Ready').locator('.name').textContent()
+  expect(['Sam', 'Kim']).toContain(name)
+
+  await button(host, 'Set up camera and mic').click()
+  await heading(host, 'Look and sound OK?')
+  await expect(host.locator('main')).toContainText('Automatic test, please don’t open')
+  await expect(button(host, 'Join')).toBeEnabled()
+  await snap(host, 'host-setup')
+  await button(host, 'Back to the links').click()
+  await expect(button(host, 'Copy Sam’s link')).toBeVisible()
+  await expect.poll(cameras).toEqual(['ended', 'ended'])
+
+  // From the list it opens on the links too. Once in the call, a reload goes straight back there.
+  await host.getByRole('link', { name: 'All sessions' }).click()
+  await expect(row(host, sessionId)).toContainText('Created')
+  await row(host, sessionId).getByRole('link').click()
+  await joinAsHost(host)
+  await heading(guest, 'You’re in, not recording yet')
+  await expect(button(host, 'Record')).toBeVisible()
+  await host.reload()
+  await expect(button(host, 'Record')).toBeVisible()
+})
+
+test('on another computer the page says that a new link replaces the old one', async () => {
+  const { sessionId } = await newSession('Sam')
+  const laptop = await openBrowser('laptop')
+  await laptop.grantPermissions(['clipboard-read', 'clipboard-write', 'camera', 'microphone'])
+  await laptop.addInitScript((token) => localStorage.setItem('hostToken', token), TOKEN)
+  const host = await openPage(laptop, `${URL}/host/${sessionId}`)
+  await expect(line(host, 'Sam')).toContainText('This computer doesn’t have their link. A new one replaces it.')
+  await button(host, 'Copy a new link').focus()
+  await host.keyboard.press('Enter')
+  await expect(button(host, 'Copied')).toBeVisible()
+  await expect(button(host, 'Copy Sam’s link')).toBeVisible()
+  await expect(line(host, 'Sam')).not.toContainText('replaces')
+  const link = await host.evaluate(() => navigator.clipboard.readText())
+  const guest = await openPage(await openBrowser('guest'), link)
+  await expect(guest.getByRole('checkbox')).toBeVisible()
+})
+
+test('a long title without spaces stays inside a narrow window', async () => {
+  const { host } = await newSession('Sam')
+  await host.setViewportSize({ width: 390, height: 800 })
+  await host.locator('h1').evaluate((h1) => void (h1.textContent = 'x'.repeat(200)))
+  expect(await host.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 })

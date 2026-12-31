@@ -26,9 +26,17 @@ It opens in your browser, so there's nothing to install and no account to create
 - Open the link in a normal window. A private or incognito window can lose the recording.
 - Plug in your computer.
 - Close other video call apps, such as Zoom or Teams, and pause big downloads and backups.
-- Pick a quiet room, and face a window or a lamp.
+- Pick a quiet room.
 - Silence your phone and your notifications.
 - Click "Allow" when the browser asks to use your camera and microphone.
+
+**Your background**
+
+Pick a spot you like, with a window or lamp in front of you. A real room looks great, and it doesn't need to be tidy or fancy. If you'd rather not show your room, a plain wall is perfect.
+
+**On a Mac**
+
+Once your camera is on, click the green video icon in the menu bar and turn off Portrait, Studio Light, Edge Light, Background, Reactions and Center Stage. You may not have all of them. They get baked into the recording, and we can't remove them later.
 
 **While we record**
 
