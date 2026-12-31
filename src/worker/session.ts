@@ -3,13 +3,14 @@ import type { TrackRecord } from '../recorder/types.ts'
 import { CLOSED, type Command, CONSENT, type Person, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
 import type { Env } from './env.ts'
 import { readMessage } from './message.ts'
+import { Room } from './room.ts'
 import { buildManifest, hasContent, manifestKey, missingSeqs, type Participant, type StoredChunk, type StoredTrack, type Take, takeStatus, trackPrefix } from './manifest.ts'
 
 /** Proves who is asking: the secret their browser got on joining. */
 export interface Caller {
   secret: string
 }
-export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 | 413 }
+export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 502 | 503 }
 export type Answer<T = object> = ({ ok: true } & T) | Refusal
 
 /** Changes that come after the manifest are gathered for this long. A failed write is tried again after it too. */
@@ -122,6 +123,13 @@ export class Session extends DurableObject<Env> {
   readonly #sql = this.ctx.storage.sql
   /** Manifest writes and deletion run one after another. */
   #queue: Promise<void> = Promise.resolve()
+  readonly #room = new Room({
+    sql: this.#sql,
+    env: () => this.env,
+    waitUntil: (work) => this.ctx.waitUntil(work),
+    runningTake: () => (this.#session().ok ? this.#runningTake()?.id : undefined),
+    onBackup: () => this.#broadcast('host'),
+  })
 
   async create(sessionId: string, title: string, hostName: string): Promise<void> {
     this.#sql.exec(SCHEMA)
@@ -162,6 +170,7 @@ export class Session extends DurableObject<Env> {
     // On the secrets, so that a new link doesn't let the old browser back in.
     this.#sql.exec('UPDATE secrets SET revoked = 1 WHERE participant_id = ?', participantId)
     for (const socket of this.#sockets()) if (attachment(socket).participantId === participantId) this.#dismiss(socket, CLOSED.refused)
+    this.#room.putOut(participantId)
     this.#broadcast()
     return OK
   }
@@ -190,6 +199,23 @@ export class Session extends DurableObject<Env> {
     return answer
   }
 
+  /** Lets this browser into the live call. */
+  async joinCall(caller: Caller): Promise<Answer<{ token: string }>> {
+    const who = await this.#authorize(caller)
+    if (!who.ok) return who
+    if (who.revoked) return refuse(403)
+    const { title, ended } = this.#sessionRow()
+    if (ended) return refuse(409)
+    const { name } = this.#sql.exec<{ name: string }>('SELECT name FROM participants WHERE id = ?', who.participantId).one()
+    try {
+      const token = await this.#room.join(title, { id: who.participantId, name })
+      return token === null ? refuse(503) : { ok: true, token }
+    } catch (error) {
+      console.error(error)
+      return refuse(502)
+    }
+  }
+
   /** Starts a take with these people in it. If one is running, that is the answer. */
   async startTake(people: string[]): Promise<Answer<{ takeId: string }>> {
     const session = this.#session()
@@ -201,6 +227,7 @@ export class Session extends DurableObject<Env> {
     this.#sql.exec('INSERT INTO takes (id, record_pressed_at_ms) VALUES (?, ?)', takeId, Date.now())
     for (const id of people) this.#sql.exec('INSERT INTO take_people VALUES (?, ?)', takeId, id)
     this.#broadcast()
+    this.#room.sync(session.sessionId, true)
     return { ok: true, takeId }
   }
 
@@ -211,6 +238,7 @@ export class Session extends DurableObject<Env> {
     this.#sql.exec('UPDATE takes SET stopped_at_ms = ? WHERE id = ? AND stopped_at_ms IS NULL', Date.now(), takeId)
     this.#changed(takeId)
     this.#broadcast()
+    this.#room.sync(session.sessionId, true)
     await this.#updateManifest(takeId)
     return OK
   }
@@ -310,6 +338,8 @@ export class Session extends DurableObject<Env> {
     if (!session.ok && session.status !== 410) return session
     this.#sql.exec('UPDATE session SET deleted = 1')
     for (const socket of this.#sockets()) this.#dismiss(socket, CLOSED.deleted)
+    this.#room.sync(this.#sessionRow().id, true)
+    this.#room.empty()
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.
     await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
     await this.#enqueue(() => this.#sweep())
@@ -375,11 +405,13 @@ export class Session extends DurableObject<Env> {
   override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const me = { ...attachment(socket), heardAtMs: Date.now() }
     const message = readMessage(data)
-    if (!message || me.gone || !this.#session().ok) return
+    const session = this.#session()
+    if (!message || me.gone || !session.ok) return
     attach(socket, me)
     this.#dismissSilent()
     switch (message.type) {
       case 'ping':
+        this.#room.sync(session.sessionId)
         return send(socket, { type: 'pong', sentAt: message.sentAt, serverMs: Date.now() })
       case 'ready':
         this.#sql.exec('UPDATE participants SET headphones = ? WHERE id = ?', message.headphones ? 1 : 0, me.participantId)
@@ -416,7 +448,10 @@ export class Session extends DurableObject<Env> {
       }
       case 'stop':
       case 'end': {
-        if (command === 'end') this.#sql.exec('UPDATE session SET ended = 1')
+        if (command === 'end') {
+          this.#sql.exec('UPDATE session SET ended = 1')
+          this.#room.empty()
+        }
         const running = this.#runningTake()
         if (running) await this.stopTake(running.id)
         else this.#broadcast()
@@ -449,7 +484,10 @@ export class Session extends DurableObject<Env> {
     const sockets = this.#sockets().filter((socket) => to === 'everyone' || attachment(socket).role === 'host')
     if (sockets.length === 0) return
     const state = this.#state('')
-    for (const socket of sockets) send(socket, { type: 'state', state: { ...state, you: attachment(socket).participantId } })
+    for (const socket of sockets) {
+      const { participantId, role } = attachment(socket)
+      send(socket, { type: 'state', state: { ...state, you: participantId, backup: role === 'host' ? state.backup : 'off' } })
+    }
   }
 
   #state(you: string): SessionState {
@@ -497,6 +535,7 @@ export class Session extends DurableObject<Env> {
       take: running ? { id: running.id, startedAtMs: running.record_pressed_at_ms } : null,
       takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds })),
       people,
+      backup: this.#room.backup,
     }
   }
 
@@ -676,6 +715,7 @@ export class Session extends DurableObject<Env> {
 
   async #sweep(): Promise<void> {
     const sessionId = this.#sql.exec<{ id: string }>('SELECT id FROM session').one().id
+    await this.#room.sweep(sessionId)
     const takes = this.#sql.exec<TakeRow>('SELECT * FROM takes').toArray()
     const manifests = takes.map((row) => manifestKey(this.#load(sessionId, row)))
     if (manifests.length > 0) await this.env.BUCKET.delete(manifests)

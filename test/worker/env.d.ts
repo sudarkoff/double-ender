@@ -8,5 +8,6 @@ declare namespace Cloudflare {
     ASSETS: Fetcher
     LIBRARY: DurableObjectNamespace<import('../../src/worker/library.ts').Library>
     HOST_TOKEN: string
+    BACKUPS: R2Bucket
   }
 }

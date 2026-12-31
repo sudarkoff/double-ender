@@ -144,6 +144,10 @@ async function browserRoute(request: Request, env: Env, path: string[]): Promise
     if (request.headers.get('Upgrade') !== 'websocket') throw new HttpError(426, 'Expected a WebSocket')
     return env.SESSIONS.getByName(check(id, ID, 'session')).fetch(request)
   }
+  if (s === 's' && tracks === 'call' && track === undefined && request.method === 'POST') {
+    const { token } = accept(await env.SESSIONS.getByName(check(id, ID, 'session')).joinCall({ secret: bearer(request) }))
+    return Response.json({ token })
+  }
   if (s !== 's' || tracks !== 'tracks' || rest.length > 0) throw new HttpError(404, 'Not found')
   const sessionId = check(id, ID, 'session')
   const session = env.SESSIONS.getByName(sessionId)
