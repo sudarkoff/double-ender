@@ -6,7 +6,7 @@ function setup(answer: () => Promise<Response>) {
   const requests: { url: string; init: RequestInit }[] = []
   const transport = httpTransport({
     base: 'https://x.test',
-    token: () => 'secret',
+    secret: (sessionId) => `secret of ${sessionId}`,
     fetch: (url, init) => {
       requests.push({ url: String(url), init: init! })
       return answer()
@@ -17,7 +17,7 @@ function setup(answer: () => Promise<Response>) {
 const status = (code: number) => async () => new Response('', { status: code })
 
 test.each([
-  [200, 'sent'], [400, 'retry'], [401, 'auth'], [403, 'auth'], [409, 'conflict'], [410, 'gone'], [429, 'retry'], [500, 'retry'],
+  [200, 'sent'], [400, 'refused'], [404, 'refused'], [413, 'refused'], [408, 'retry'], [401, 'auth'], [403, 'auth'], [409, 'conflict'], [410, 'gone'], [429, 'retry'], [500, 'retry'],
 ])('HTTP %i means %s', async (code, result) => {
   const { transport } = setup(status(code))
   expect(await transport.register(track())).toBe(result)
@@ -39,7 +39,18 @@ test('a chunk is sent to its address with its details', async () => {
     method: 'PUT',
     signal,
     headers: {
-      Authorization: 'Bearer secret', 'X-Sha256': 'ab', 'X-Start-Ms': '1', 'X-End-Ms': '2', 'X-Take': 't1', 'X-Participant': 'p1',
+      Authorization: 'Bearer secret of s1', 'X-Sha256': 'ab', 'X-Start-Ms': '1', 'X-End-Ms': '2',
     },
   })
+})
+
+test('without a secret for the session nothing is sent', async () => {
+  const requests: string[] = []
+  const transport = httpTransport({
+    base: '',
+    secret: () => undefined,
+    fetch: async (url) => (requests.push(String(url)), new Response('')),
+  })
+  expect(await transport.register(track())).toBe('auth')
+  expect(requests).toEqual([])
 })

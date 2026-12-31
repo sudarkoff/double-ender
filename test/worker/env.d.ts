@@ -4,6 +4,7 @@ declare namespace Cloudflare {
   }
   interface Env {
     BUCKET: R2Bucket
-    DEV_TOKEN: string
+    SESSIONS: DurableObjectNamespace<import('../../src/worker/session.ts').Session>
+    HOST_TOKEN: string
   }
 }

@@ -9,7 +9,7 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: './wrangler.jsonc' },
-            miniflare: { bindings: { DEV_TOKEN: 'test-token' } },
+            miniflare: { bindings: { HOST_TOKEN: 'host-token' } },
           }),
         ],
         test: { name: 'worker', include: ['test/worker/**/*.test.ts'] },

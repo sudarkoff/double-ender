@@ -14,7 +14,7 @@
   </head>
   <body>
     <h1>Recording test</h1>
-    <label>Token <input id="token" type="password" autocomplete="off" /></label>
+    <label>Host token <input id="token" type="password" autocomplete="off" /></label>
     <label>Camera <select id="camera"></select></label>
     <label>Microphone <select id="microphone"></select></label>
     <video id="preview" autoplay muted playsinline></video>
@@ -23,6 +23,12 @@
       <button id="record" disabled>Record</button>
       <button id="stop" disabled>Stop</button>
       <strong id="state">Starting</strong>
+    </p>
+    <p>
+      Session: <code id="session">none</code>
+      <button id="new-session">New session</button>
+      <button id="finish">Finish with what's here</button>
+      <button id="delete">Delete this session's files</button>
     </p>
     <p>Take: <code id="take">none</code>. Left to upload: <strong id="pending">0</strong></p>
     <p>

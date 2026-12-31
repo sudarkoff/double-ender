@@ -1,4 +1,4 @@
-// A throwaway page that drives the recorder for build step 1.
+// A throwaway page that drives the recorder and the session API. Plan 3 replaces it.
 import { type Alert, localClock, Recorder, recover, saveCopy, Store } from '../src/recorder/index.ts'
 import { httpTransport } from './transport.ts'
 
@@ -28,20 +28,70 @@ const ALERTS: Record<Alert['type'], string> = {
   'read-failed': 'A saved chunk could not be read. Reload this page when you are not recording',
   'cam-dropped': 'Too much is waiting in memory, so video stopped and sound goes on',
   conflict: 'The server has different bytes for this track',
-  auth: 'The token was refused. Correct it to go on uploading',
+  refused: 'The server refused part of this track. The copy on this computer is kept',
+  auth: 'This browser may not upload to an earlier or current session, so its files stay on this computer',
 }
 
 token.value = localStorage.getItem('token') ?? ''
 
+interface Membership {
+  sessionId: string
+  participantId: string
+  secret: string
+}
+// Every session this browser has joined, newest last. Older ones may still have uploads to send.
+const memberships: Membership[] = JSON.parse(localStorage.getItem('memberships') ?? '[]')
+// Takes the server has not been told to stop yet, as `{sessionId}/takes/{takeId}`.
+const running = new Set<string>(JSON.parse(localStorage.getItem('running') ?? '[]'))
+const saveRunning = () => localStorage.setItem('running', JSON.stringify([...running]))
+
+async function host<T>(path: string, method = 'POST'): Promise<T> {
+  const response = await fetch(`/host/api/sessions${path}`, { method, headers: { Authorization: `Bearer ${token.value}` } })
+  if (!response.ok) throw Object.assign(new Error(`${response.status} ${await response.text()}`), { status: response.status })
+  return response.json() as Promise<T>
+}
+
+async function newSession(): Promise<Membership> {
+  const membership = await host<Membership>('')
+  memberships.push(membership)
+  localStorage.setItem('memberships', JSON.stringify(memberships))
+  get('session').textContent = membership.sessionId
+  return membership
+}
+
+/** Tells the server about every stopped take, and keeps trying while offline. */
+let stopTimer: ReturnType<typeof setTimeout> | undefined
+async function reportStops() {
+  clearTimeout(stopTimer)
+  for (const take of [...running]) {
+    try {
+      await host(`/${take}/stop`)
+      running.delete(take)
+    } catch (error) {
+      // The session is gone, so there is nothing left to stop.
+      if ([404, 410].includes((error as { status?: number }).status ?? 0)) running.delete(take)
+      else {
+        log(`Could not report Stop yet: ${error}`)
+        clearTimeout(stopTimer)
+        stopTimer = setTimeout(reportStops, 3000)
+      }
+    }
+    saveRunning()
+  }
+}
+
 const store = await Store.open()
 const recorder = new Recorder({
   store,
-  transport: httpTransport({ base: '', token: () => token.value }),
+  transport: httpTransport({
+    base: '',
+    secret: (sessionId) => memberships.find((m) => m.sessionId === sessionId)?.secret,
+  }),
   clock: localClock(),
   locks: navigator.locks,
   onSeq: (trackId, seq) => log(`chunk ${seq} of ${trackId.slice(0, 8)}`),
   onAlert: (alert) => {
-    log(`ALERT ${ALERTS[alert.type]}${'trackId' in alert ? ` (${alert.trackId.slice(0, 8)})` : ''}`)
+    log(`ALERT ${ALERTS[alert.type]} (${('trackId' in alert ? alert.trackId : alert.sessionId).slice(0, 8)})`)
     if (alert.type === 'interrupted') setState('NOT RECORDING PROPERLY: a camera or microphone stopped. Press Stop, then Record')
   },
   onTakeDone: (sessionId, takeId) => {
@@ -132,6 +182,7 @@ function setRecording(on: boolean) {
   record.disabled = on
   stop.disabled = !on
   camera.disabled = microphone.disabled = on
+  for (const id of ['new-session', 'finish', 'delete']) get<HTMLButtonElement>(id).disabled = on
 }
 
 record.onclick = run(async () => {
@@ -139,8 +190,16 @@ record.onclick = run(async () => {
   try {
     const live = media?.getTracks().every((t) => t.readyState === 'live')
     const stream = live && media ? media : await openDevices()
-    const takeId = crypto.randomUUID()
-    await recorder.start({ sessionId: 'step1', takeId, participantId: 'p1' }, stream)
+    const { sessionId, participantId } = memberships.at(-1) ?? (await newSession())
+    const { takeId } = await host<{ takeId: string }>(`/${sessionId}/takes`)
+    running.add(`${sessionId}/takes/${takeId}`)
+    saveRunning()
+    try {
+      await recorder.start({ sessionId, takeId, participantId }, stream)
+    } catch (error) {
+      void reportStops()
+      throw error
+    }
     get('take').textContent = takeId
     setState('Recording')
   } catch (error) {
@@ -153,6 +212,7 @@ record.onclick = run(async () => {
 stop.onclick = run(async () => {
   stop.disabled = true
   await recorder.stop()
+  void reportStops()
   setRecording(false)
   setState('Stopped')
 })
@@ -166,10 +226,17 @@ get('save').onclick = run(async () => {
   log(`Saved ${suggestedName}${missing.length ? `, without chunks ${missing.join(', ')}` : ''}`)
 })
 
-token.onchange = () => {
-  localStorage.setItem('token', token.value)
-  recorder.uploader.resume()
-}
+token.onchange = () => localStorage.setItem('token', token.value)
+get('new-session').onclick = run(async () => void (await newSession()))
+get('finish').onclick = run(async () => {
+  await host(`/${memberships.at(-1)?.sessionId}/finish`)
+  log('Finished with what is there')
+})
+get('delete').onclick = run(async () => {
+  await host(`/${memberships.at(-1)?.sessionId}`, 'DELETE')
+  log("Deleted this session's files")
+  await newSession()
+})
 camera.onchange = microphone.onchange = run(async () => void (await openDevices()))
 addEventListener('beforeunload', (event) => {
   if (recording || recorder.pending > 0) event.preventDefault()
@@ -181,6 +248,9 @@ setInterval(() => {
 
 run(async () => {
   log(`Storage protected from cleanup: ${await navigator.storage.persist()}`)
+  get('session').textContent = memberships.at(-1)?.sessionId ?? 'none'
+  // A take still marked running here was cut off by a crash.
+  void reportStops()
   await listTracks()
   const recovered = await recover({ store, uploader: recorder.uploader, locks: navigator.locks })
   for (const t of recovered) log(`Recovered ${t.kind} of take ${t.takeId}, last chunk ${t.lastSeq}`)
