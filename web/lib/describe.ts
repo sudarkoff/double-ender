@@ -35,17 +35,22 @@ export function describePerson(p: Person, state: SessionState): { what: string; 
 }
 
 /** What the host reads during a take: how it goes in one line, and what needs their attention. */
-export function takeStatus(state: SessionState): { line: string; problems: string[] } {
+export function takeStatus(state: SessionState, nowMs: number): { line: string; problems: string[] } {
   const saved: string[] = []
   const others: string[] = []
   const problems: string[] = []
   const people = state.people.filter((p) => p.role === 'host' || p.link !== null)
   for (const p of people) {
-    const { what } = describePerson(p, state)
+    const { what, upload } = describePerson(p, state)
+    const minutesBehind = upload && p.storedToMs ? Math.floor((nowMs - p.storedToMs) / 60_000) : 0
     // The host's own page tells them this one itself, with more detail.
     if (p.role === 'host' && p.trouble === 'slow-camera') continue
-    if (p.connected && p.ready && !p.trouble) saved.push(p.name)
-    else if (p.trouble || (!p.connected && p.storedToMs)) problems.push(what.startsWith(p.name) ? what : `${p.name}: ${what}`)
+    if (p.connected && p.ready && !p.trouble) {
+      saved.push(p.name)
+      if (minutesBehind > 0) others.push(`${p.name}’s upload is ${count(minutesBehind, 'minute')} behind and catches up later`)
+    }
+    else if (p.trouble) problems.push(what.startsWith(p.name) ? what : `${p.name}: ${what}`)
+    else if (!p.connected && p.storedToMs) problems.push([`${p.name}: ${what}`, upload].filter(Boolean).join('. '))
     else others.push(`${p.name}: ${what}`)
   }
   const good = saved.length < people.length

@@ -30,7 +30,7 @@ test('what the host reads about a person', () => {
 test('during a take the host reads one line, and problems apart from it', () => {
   const george: Person = { ...sam, id: 'h', role: 'host', name: 'George', link: null }
   const kim: Person = { ...sam, id: 'k', name: 'Kim' }
-  const status = (...people: Person[]) => takeStatus({ take: { id: 't', startedAtMs: 1000 }, people } as SessionState)
+  const status = (...people: Person[]) => takeStatus({ take: { id: 't', startedAtMs: 1000 }, people } as SessionState, 301_000)
   expect(status(george)).toEqual({ line: 'Sound and picture are being saved', problems: [] })
   expect(status(george, sam)).toEqual({ line: 'Everyone is being saved', problems: [] })
   expect(status(george, { ...sam, joined: false, connected: false, ready: false }))
@@ -39,7 +39,10 @@ test('during a take the host reads one line, and problems apart from it', () => 
   // Somebody who was removed is not waited for.
   expect(status(george, { ...sam, link: null, connected: false })).toEqual({ line: 'Sound and picture are being saved', problems: [] })
   expect(status(george, { ...sam, connected: false, storedToMs: 5000 }))
-    .toEqual({ line: 'George is being saved', problems: ['Sam: Lost contact. Their computer goes on recording'] })
+    .toEqual({ line: 'George is being saved', problems: ['Sam: Lost contact. Their computer goes on recording. Uploaded to 0:04'] })
+  // An upload that can't keep up is fine, but the host should know that it will take longer.
+  expect(status(george, { ...sam, storedToMs: 250_000 }).line).toBe('Everyone is being saved')
+  expect(status(george, { ...sam, storedToMs: 121_000 })).toEqual({ line: 'Everyone is being saved. Sam’s upload is 3 minutes behind and catches up later', problems: [] })
   expect(status(george, { ...sam, trouble: 'interrupted' }, kim))
     .toEqual({ line: 'George and Kim are being saved', problems: ['Sam: A camera or microphone stopped. Stop and record a new take'] })
   expect(status(george, { ...sam, trouble: 'slow-camera' }).problems).toEqual(['Sam’s camera has slowed down. Ask them to reload the page'])

@@ -3,7 +3,7 @@ import './style.css'
 import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
 import { isSupported } from './lib/browser.ts'
 import { Call } from './lib/call.ts'
-import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, takeStatus, timeText, totalLength } from './lib/describe.ts'
+import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, takeStatus, timeText, totalLength, TROUBLES } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { TimeLeft } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, takeScreen, unsupported } from './lib/screens.ts'
@@ -385,11 +385,11 @@ async function openSession(sessionId: string): Promise<void> {
           const theirs = others.map((g) => otherTile(g, call.live))
           return side ? [mine, ...theirs] : [...theirs, mine]
         })
-        const { line, problems } = call.state ? takeStatus(call.state) : { line: '', problems: [] }
+        const { line, problems } = call.state ? takeStatus(call.state, call.clock.now()) : { line: '', problems: [] }
         // While offline, what the server last said about people is old.
         screen.update(call, call.online ? line : '', [
           callNotice(call, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.'),
-          ...(call.online ? problems : []),
+          ...(call.online ? problems : [call.trouble ? TROUBLES[call.trouble] : '']),
         ])
       },
       close: screen.close,

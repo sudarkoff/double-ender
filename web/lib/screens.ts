@@ -40,6 +40,10 @@ export const selfView = (stream: MediaStream | null) => view(stream, 'Your camer
 
 /** A picture with a name on it, or only the name until there is a picture. */
 function tile(name: string, video: HTMLVideoElement | null, className = ''): HTMLElement {
+  // The frame takes the shape of the camera once that is known, and of a phone when it is turned.
+  const reshape = () => void (video?.videoWidth && video.parentElement?.style.setProperty('--ratio', String(video.videoWidth / video.videoHeight)))
+  video?.addEventListener('loadedmetadata', reshape)
+  video?.addEventListener('resize', reshape)
   return h('div', { className: `tile ${className}` },
     video ? h('div', { className: 'frame' }, video, h('div', { className: 'who' }, name)) : h('div', { className: 'big' }, name))
 }

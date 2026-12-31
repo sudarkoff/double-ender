@@ -298,6 +298,32 @@ test('during a take the pictures take up nearly the whole window, and full scree
   await expect.poll(() => host.evaluate(() => document.fullscreenElement)).toBeNull()
 })
 
+test('a camera of another shape fills the room there is, too', async () => {
+  const { host, hostBrowser } = await newSession()
+  await hostBrowser.addInitScript(() => {
+    const devices = navigator.mediaDevices
+    const original = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = async (constraints) => {
+      const stream = await original(constraints)
+      const canvas = Object.assign(document.createElement('canvas'), { width: 960, height: 720 })
+      const context = canvas.getContext('2d')!
+      setInterval(() => context.fillRect(0, 0, 960, 720), 33)
+      return new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...stream.getAudioTracks()])
+    }
+  })
+  await host.reload()
+  await button(host, 'Join').click()
+  await expect(line(host, 'George')).toContainText('Ready')
+  await record(host)
+  await host.setViewportSize({ width: 1470, height: 800 })
+  const shape = () => host.locator('.frame').evaluate((frame) => {
+    const { width, height } = frame.getBoundingClientRect()
+    return [Math.round((100 * width) / height), Math.round(document.querySelector('.tiles')!.clientHeight - height)]
+  })
+  await expect.poll(shape).toEqual([133, 0])
+  await button(host, 'Stop').click()
+})
+
 test('a camera that slows down is told to the guest and the host, and a reload fixes it', async () => {
   const { host, guest } = await startCall(async (browser) => void await browser.addInitScript(() => {
     const devices = navigator.mediaDevices
