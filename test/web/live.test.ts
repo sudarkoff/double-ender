@@ -160,7 +160,7 @@ test('leaves no clones behind when the room is lost while devices change', async
   use(first)
   await settle()
   const meeting = meetings[0]!
-  meeting.self.disableVideo = async () => meeting.self.emit('roomLeft', { state: 'disconnected' })
+  meeting.self.disableVideo = async () => void meeting.self.emit('roomLeft', { state: 'disconnected' })
   makeMeeting = () => new Promise(() => {})
   use(second)
   await settle()

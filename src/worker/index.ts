@@ -171,7 +171,8 @@ async function browserRoute(request: Request, env: Env, path: string[]): Promise
 const PAGE_HEADERS = {
   // A guest's address holds their token.
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy':
+    "default-src 'self'; connect-src 'self' https://api.realtime.cloudflare.com wss://api.realtime.cloudflare.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'no-cache',
 }

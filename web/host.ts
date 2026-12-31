@@ -5,7 +5,7 @@ import { Call, isSupported } from './lib/call.ts'
 import { describePerson, describeSession, joinNames, minutesText } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText, TimeLeft } from './lib/progress.ts'
-import { keyed, notRecording, peopleKey, saveCopies, setupScreen, tile, unsupported } from './lib/screens.ts'
+import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
@@ -151,7 +151,7 @@ async function openSession(sessionId: string): Promise<void> {
   }
 
   const offline = () => h('p', { className: 'notice', role: 'status' })
-  const showOffline = (element: HTMLElement, text: string) => setText(element, call.online ? '' : text)
+  const play = playOthers(call.live)
 
   function setup(): Screen {
     const stop = action('Stop the recording', 'quiet', () => call.command('stop'), console.error)
@@ -182,13 +182,13 @@ async function openSession(sessionId: string): Promise<void> {
       update() {
         copy.update()
         people.update()
-        showTiles(peopleKey(guests()), () => [tile(me()?.name ?? 'You', call.media), ...guests().filter((g) => g.connected).map((g) => tile(g.name))])
+        showTiles(peopleKey(guests(), call.live), () => [selfTile(me()?.name ?? 'You', call), ...guests().filter((g) => g.connected).map((g) => otherTile(g, call.live))])
         problem.update()
         // A take can run without this computer, for example when its microphone failed.
         stop.hidden = !call.state?.take
         record.hidden = !stop.hidden
         record.disabled = !call.online || !me()?.ready
-        showOffline(notice, 'You’re offline. We’re reconnecting.')
+        setText(notice, callNotice(call, 'You’re offline. We’re reconnecting.'))
       },
     }
   }
@@ -231,12 +231,12 @@ async function openSession(sessionId: string): Promise<void> {
         large.setAttribute('aria-pressed', String(!side))
         beside.setAttribute('aria-pressed', String(side))
         const others = guests().filter((g) => g.connected)
-        showTiles(`${side} ${peopleKey(others)}`, () => {
-          const mine = tile(me()?.name ?? 'You', call.media, side || others.length === 0 ? '' : 'corner')
-          const theirs = others.map((g) => tile(g.name))
+        showTiles(`${side} ${peopleKey(others, call.live)}`, () => {
+          const mine = selfTile(me()?.name ?? 'You', call, side || others.length === 0 ? '' : 'corner')
+          const theirs = others.map((g) => otherTile(g, call.live))
           return side ? [mine, ...theirs] : [...theirs, mine]
         })
-        showOffline(notice, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.')
+        setText(notice, callNotice(call, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.'))
       },
     }
   }
@@ -276,7 +276,7 @@ async function openSession(sessionId: string): Promise<void> {
           bar.set(percent, name)
           return h('div', {}, h('div', { className: 'row between' }, h('strong', {}, name), h('span', {}, done ? 'Everything is here' : [`${percent}%`, left].filter(Boolean).join(', '))), bar.element)
         }))
-        showOffline(notice, 'You’re offline. We’re reconnecting.')
+        setText(notice, call.online ? '' : 'You’re offline. We’re reconnecting.')
       },
     }
   }
@@ -287,6 +287,7 @@ async function openSession(sessionId: string): Promise<void> {
 
   function render(): void {
     const { state } = call
+    play()
     if (call.closed === 'deleted') return stage.show('deleted', () => message('calm', 'This session was deleted', 'Its files are gone.', h('a', { href: '/host' }, 'All sessions')))
     if (call.takeId) return stage.show(`recording ${call.takeId} ${call.media?.id}`, recording)
     if (call.closed) return stage.show('elsewhere', () => message('calm', 'You opened this in another window', 'This one has stopped, and the other one goes on.', h('div', {}, action('Use this one instead', 'main', () => location.reload(), console.error))))

@@ -5,7 +5,7 @@ import { Call, isSupported } from './lib/call.ts'
 import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
 import { findMembership, forgetMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText } from './lib/progress.ts'
-import { saveCopies, setupScreen, notRecording, tile, unsupported } from './lib/screens.ts'
+import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
@@ -37,6 +37,7 @@ async function start(): Promise<void> {
   const { hostName } = invite
 
   const call = await Call.open(() => render())
+  const play = playOthers(call.live)
   const header = () => h('div', { className: 'name' }, `A conversation with ${hostName}`)
 
   async function agree(): Promise<void> {
@@ -146,6 +147,8 @@ async function start(): Promise<void> {
     const time = h('div', { className: 'time' })
     const notice = h('p', { className: 'notice', role: 'status' })
     const problem = notRecording(call)
+    const tiles = h('div', { className: 'tiles' })
+    const showTiles = keyed(tiles)
     return {
       tone: recording ? 'recording' : 'calm',
       title: recording ? 'Recording' : 'You’re in',
@@ -153,22 +156,26 @@ async function start(): Promise<void> {
         h('div', { className: 'row between' }, h('h1', { className: 'live' }, recording ? 'Recording' : 'You’re in, not recording yet'), time),
         notice,
         !recording && problem.element,
-        h('div', { className: 'tiles' }, tile(hostName), tile('You', call.media, 'corner')),
+        tiles,
         h('p', {}, recording ? `Keep this tab open. Want something left out? Just tell ${hostName}.` : `Keep this tab open. ${hostName} starts the recording.`)),
       update() {
         problem.update()
+        // The host's place is kept even before they are there.
+        const others = (call.state?.people ?? []).filter((p) => p.id !== call.me?.id && (p.connected || p.role === 'host'))
+        showTiles(peopleKey(others, call.live), () => [...others.map((p) => otherTile(p, call.live)), selfTile('You', call, 'corner')])
         const take = call.state?.take
         if (recording && take) setText(time, clockText(call.clock.now() - take.startedAtMs))
         // While the line works, the host sees any trouble and can deal with it.
-        setText(notice, call.online ? '' : [
+        setText(notice, callNotice(call, [
           recording ? 'You’re offline. You’re still being recorded, and we’re reconnecting.' : 'You’re offline. We’re reconnecting.',
           call.trouble && TROUBLES[call.trouble],
-        ].filter(Boolean).join(' '))
+        ].filter(Boolean).join(' ')))
       },
     }
   }
 
   function render(): void {
+    play()
     const name = guestScreen({
       member: member !== undefined,
       joined: call.joined,

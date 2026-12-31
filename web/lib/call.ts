@@ -1,6 +1,8 @@
 import { type Alert, Recorder, recover, saveCopy, ServerClock, Store, type TrackRecord } from '../../src/recorder/index.ts'
 import type { Command, SessionState, Trouble } from '../../src/shared/protocol.ts'
 import { Follower } from './follower.ts'
+import { CallHealth } from './health.ts'
+import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
 import { type Membership, saveMembership, secretOf } from './membership.ts'
 import { TimeLeft } from './progress.ts'
@@ -12,6 +14,9 @@ declare global {
     showSaveFilePicker(options: { suggestedName: string }): Promise<{ createWritable(): Promise<WritableStream<Uint8Array>> }>
   }
 }
+
+/** Connecting usually takes a second or two, and that needs no message. */
+const CALL_DOWN_MS = 5000
 
 const STUCK: Trouble[] = ['conflict', 'refused', 'read-failed']
 
@@ -38,6 +43,11 @@ export class Call {
   readonly stuck = new Map<string, TrackRecord & { isSaved?: boolean }>()
   readonly timeLeft = new TimeLeft()
   readonly clock = new ServerClock()
+  /** Seeing and hearing the others. The recording doesn't depend on it. */
+  readonly live: LiveCall
+  readonly #health: CallHealth
+  /** Since when the live call has been wanted and not there. */
+  #callDownSinceMs: number | undefined
   member: Membership | undefined
   readonly #store: Store
   readonly #recorder: Recorder
@@ -67,6 +77,17 @@ export class Call {
       onSeq: (trackId, seq) => this.#socket?.reportSeq(trackId, seq),
       onAlert: (alert) => void this.#alert(alert),
       onTakeDone: (sessionId, takeId) => void store.deleteTake(sessionId, takeId).catch(console.error),
+    })
+    this.#health = new CallHealth((hold) => this.#recorder.uploader.holdCam(hold))
+    this.live = new LiveCall({
+      token: () => this.#callToken(),
+      onChange: () => {
+        const { state } = this.live
+        this.#callDownSinceMs = state === 'connecting' ? (this.#callDownSinceMs ?? this.clock.local()) : undefined
+        if (state === 'off') this.#health.reset()
+        this.#onChange()
+      },
+      onScore: (score) => this.#health.add(score, this.clock.local()),
     })
     this.#follower = new Follower({
       recorder: this.#recorder,
@@ -119,6 +140,11 @@ export class Call {
     return this.state?.people.find((p) => p.id === this.state?.you)
   }
 
+  /** The others can't be seen or heard, and have not been for some seconds. */
+  get isCallDown(): boolean {
+    return this.#callDownSinceMs !== undefined && this.clock.local() - this.#callDownSinceMs >= CALL_DOWN_MS
+  }
+
   connect(member: Membership): void {
     this.member = member
     const url = new URL(`/api/s/${member.sessionId}/ws`, location.href)
@@ -141,6 +167,7 @@ export class Call {
       },
       onClosed: (why) => {
         this.closed = why
+        this.live.use(null)
         void this.#follower.leave().then(() => this.#closeDevices())
         this.#onChange()
       },
@@ -171,6 +198,7 @@ export class Call {
     this.#socket?.setReady(true, devices.headphones)
     void this.#checkDevices()
     void this.#follower.devicesChanged()
+    this.live.use(this.media)
     this.#onChange()
   }
 
@@ -209,6 +237,7 @@ export class Call {
     if (this.member?.inCall) this.#remember({ inCall: false })
     if (this.joined) this.#socket?.setReady(false, this.member?.headphones ?? true)
     this.joined = false
+    this.live.use(null)
     // Devices that are still opening are not wanted any more.
     const turn = ++this.#turn
     void this.#follower.devicesChanged().then(() => {
@@ -220,13 +249,21 @@ export class Call {
   async #checkDevices(): Promise<void> {
     if (!this.joined || this.takeId || !this.media || isLive(this.media)) return
     try {
-      await this.openDevices(this.#devices())
+      const media = await this.openDevices(this.#devices())
+      if (this.joined) this.live.use(media)
       await this.#follower.devicesChanged()
     } catch (error) {
       if (isAbort(error)) return
       console.error(error)
       this.backToSetup()
     }
+  }
+
+  async #callToken(): Promise<string> {
+    const { sessionId, secret } = this.member!
+    const response = await fetch(`/api/s/${sessionId}/call`, { method: 'POST', headers: { Authorization: `Bearer ${secret}` } })
+    if (!response.ok) throw new Error(`No token for the live call: ${response.status}`)
+    return ((await response.json()) as { token: string }).token
   }
 
   #devices(): Devices {
@@ -277,6 +314,7 @@ export class Call {
   #tick(): void {
     this.#most = this.pending ? Math.max(this.#most, this.pending) : 0
     this.timeLeft.add(this.clock.local(), this.pending)
+    this.#health.tick(this.clock.local())
     void this.#keepAwake()
     // Another tab may have closed before it had sent everything. This one can do it now.
     if (this.state?.ended && this.pending === 0 && !this.me?.done && Date.now() - this.#lastRecoveryMs > 10_000) void this.#recover()
