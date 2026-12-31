@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { type BrowserContext, expect, type Page } from '@playwright/test'
 import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, probe, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
@@ -365,6 +365,58 @@ test('people check their name before they join, and the host can rename anyone b
   await heading(host, 'Everything is here')
   const [take] = await fetchTakes(sessionId)
   expect(take!.manifest.participants.map((p) => p.name)).toEqual(['George', 'Samantha'])
+})
+
+test('the host sees both sides of a two-channel microphone, and when they are the same', async () => {
+  const { host, hostBrowser, links } = await newSession('Sam')
+  // One voice on each side, or the same on both, or only one channel. The test changes it while it runs.
+  const twoMics = (browser: BrowserContext) => browser.addInitScript(() => {
+    const devices = navigator.mediaDevices
+    const original = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = async (constraints) => {
+      const stream = await original(constraints)
+      const audio = new AudioContext()
+      const sides = new ChannelMergerNode(audio, { numberOfInputs: 2 })
+      const output = new MediaStreamAudioDestinationNode(audio, { channelCount: 2 })
+      sides.connect(output)
+      const [left, right] = [300, 500].map((frequency) => {
+        const tone = new OscillatorNode(audio, { frequency })
+        tone.start()
+        return tone
+      }) as [OscillatorNode, OscillatorNode]
+      const volumes = [0.5, 0.02].map((gain) => new GainNode(audio, { gain })) as [GainNode, GainNode]
+      left.connect(volumes[0]).connect(sides, 0, 0)
+      right.connect(volumes[1]).connect(sides, 0, 1)
+      Object.assign(window, { sameOnBoth: () => { volumes[1].disconnect(); volumes[0].connect(sides, 0, 1) } })
+      return new MediaStream([...stream.getVideoTracks(), ...output.stream.getAudioTracks()])
+    }
+  })
+  await twoMics(hostBrowser)
+  await host.reload()
+  await button(host, 'Set up camera and mic').click()
+  const level = (page: Page, side: string) => page.getByRole('progressbar', { name: `${side} microphone level` })
+  const percent = async (side: string) => Number(await level(host, side).getAttribute('aria-valuenow'))
+  const note = /Left and right are the same sound/
+  await expect(level(host, 'Left')).toBeVisible()
+  await expect.poll(() => percent('Left')).toBeGreaterThan(80)
+  expect(await percent('Right')).toBeLessThan(60)
+  await expect(host.getByText(note)).toBeHidden()
+  await expect(host.getByText('Your mic', { exact: true })).toBeHidden()
+  await snap(host, 'meters-separate')
+  await host.evaluate(() => (window as unknown as { sameOnBoth(): void }).sameOnBoth())
+  await expect(host.getByText(note)).toBeVisible()
+  await expect.poll(() => percent('Right')).toBeGreaterThan(80)
+  await snap(host, 'meters-same')
+
+  // A guest has one microphone, so the note would only confuse them.
+  const guestBrowser = await openBrowser('guest')
+  await twoMics(guestBrowser)
+  const guest = await openPage(guestBrowser, links[0]!)
+  await agree(guest)
+  await expect(level(guest, 'Left')).toBeVisible()
+  await guest.evaluate(() => (window as unknown as { sameOnBoth(): void }).sameOnBoth())
+  await guest.waitForTimeout(3 * SECONDS)
+  await expect(guest.getByText(note)).toBeHidden()
 })
 
 test('a camera of another shape fills the room there is, too', async () => {

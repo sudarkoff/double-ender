@@ -21,6 +21,12 @@ That's all double-ender does. It records the call reliably and hands over the fi
 
 Guests open a link in Chrome, Edge or Safari. They don't install anything or create an account.
 
+### Two people on one computer
+
+Connect two microphones through one audio interface. Browsers record only its first two channels, so one microphone has to be on channel 1 and the other on channel 2. The camera screen then shows a level for each side, and tells you when both sides carry the same sound.
+
+Some interfaces put a mix on those channels, as the Focusrite Vocaster Two does with its current firmware. There, an audio routing app such as Loopback can pass the two microphones on as left and right.
+
 ## What it leaves to other tools
 
 Editing, mixing, transcription, captions, noise removal, clips and publishing.

@@ -109,7 +109,10 @@ h2 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.01em; }
 
 .bar { height: 14px; border-radius: 7px; background: var(--track); overflow: hidden; }
 .bar > div { height: 100%; background: var(--fg); transition: width 0.3s; }
-.meter { flex: 1; }
+.levels { display: grid; grid-template-columns: auto 1fr auto; gap: 10px 20px; align-items: center; }
+.levels.pair { grid-template-columns: auto 1fr; }
+.levels.pair .hint { grid-column: 2; }
+.aside:not(:empty) { padding-left: 14px; border-left: 4px solid; }
 .meter > div { background: var(--green); transition: none; }
 
 .field { display: flex; flex-direction: column; gap: 6px; }

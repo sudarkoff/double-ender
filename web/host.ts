@@ -356,6 +356,7 @@ async function openSession(sessionId: string): Promise<void> {
       call,
       top: h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state!.title), back),
       heading: 'Look and sound OK?',
+      canBeTwo: true,
       button: 'Join',
       extra: stop,
       updateExtra() {
