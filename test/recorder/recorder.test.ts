@@ -63,7 +63,8 @@ async function setup(answer: UploadResult | Promise<UploadResult> = 'sent') {
   return { store, recorder, alerts, locks, sent, start }
 }
 
-const quota = () => Promise.reject(new DOMException('full', 'QuotaExceededError'))
+const full = (name: string) => () => Promise.reject(new DOMException('full', name))
+const quota = full('QuotaExceededError')
 
 test('start records cam and mic from the same audio track, on disk and locked first', async () => {
   const { store, locks, start } = await setup()
@@ -95,13 +96,14 @@ test('stop marks both tracks stopped with their last number, and everything uplo
   expect(sent.sort()).toEqual(['cam 0', 'mic 0', 'mic 1'])
 })
 
-test('a full disk frees sent chunks and tries again, without an alert', async () => {
+// Chrome 159 says DataError when it is the disk that is full, not the site's share of it.
+test.each(['QuotaExceededError', 'DataError'])('a full disk frees sent chunks and tries again, without an alert: %s', async (name) => {
   const { store, alerts, start } = await setup()
   const { mic } = await start()
   mic.data('a')
   await settle()
   const free = vi.spyOn(store, 'freeOldestSent')
-  vi.spyOn(store, 'putChunk').mockImplementationOnce(quota)
+  vi.spyOn(store, 'putChunk').mockImplementationOnce(full(name))
   mic.data('b')
   await settle()
   expect(free).toHaveBeenCalledTimes(1)

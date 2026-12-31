@@ -31,7 +31,8 @@ export interface TakeIds {
   participantId: string
 }
 
-const isDiskFull = (error: unknown) => error instanceof DOMException && error.name === 'QuotaExceededError'
+/** The site's share is used up, or, as Chrome 159 says it, the whole disk is. */
+const isDiskFull = (error: unknown) => error instanceof DOMException && ['QuotaExceededError', 'DataError'].includes(error.name)
 
 /** Records one person's take: camera with sound, and the microphone on its own. */
 export class Recorder {

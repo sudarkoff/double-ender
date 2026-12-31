@@ -33,8 +33,8 @@ export const test = base.extend<{ cleanUp: void }>({
 })
 
 /** A separate Chrome with its own profile, as on another computer. */
-export async function openBrowser(name: string): Promise<BrowserContext> {
-  const browser = await chromium.launchPersistentContext(join(folder, name), {
+export async function openBrowser(name: string, profile = join(folder, name)): Promise<BrowserContext> {
+  const browser = await chromium.launchPersistentContext(profile, {
     channel: 'chrome',
     viewport: { width: 1280, height: 800 },
     args: [
@@ -106,8 +106,8 @@ export async function agree(guest: Page) {
 /** Changes a browser before any page of a call opens in it. */
 type Prepare = (browser: BrowserContext) => Promise<void>
 
-export async function joinAsGuest(browser: string, link: string, prepare?: Prepare) {
-  const guestBrowser = await openBrowser(browser)
+export async function joinAsGuest(browser: string, link: string, prepare?: Prepare, profile?: string) {
+  const guestBrowser = await openBrowser(browser, profile)
   await prepare?.(guestBrowser)
   const guest = await openPage(guestBrowser, link)
   await agree(guest)

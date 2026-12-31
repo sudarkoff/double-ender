@@ -19,35 +19,60 @@ const ofTrack = (trackId: string) => IDBKeyRange.bound([trackId], [trackId, []])
 
 /** The copy of the recording on this computer. */
 export class Store {
-  readonly #db: IDBDatabase
+  readonly #factory: IDBFactory
+  #db: Promise<IDBDatabase>
 
-  private constructor(db: IDBDatabase) {
-    this.#db = db
+  private constructor(factory: IDBFactory) {
+    this.#factory = factory
+    this.#db = this.#connect()
   }
 
   static async open(factory: IDBFactory = indexedDB): Promise<Store> {
-    const request = factory.open('double-ender', 1)
+    const store = new Store(factory)
+    await store.#db
+    return store
+  }
+
+  #connect(): Promise<IDBDatabase> {
+    const request = this.#factory.open('double-ender', 1)
     request.onupgradeneeded = () => {
       const db = request.result
       db.createObjectStore('tracks', { keyPath: 'trackId' })
       db.createObjectStore('chunks', { keyPath: ['trackId', 'seq'] })
       db.createObjectStore('data')
     }
-    return new Store(await result(request))
+    return result(request)
   }
 
-  #write(...stores: string[]): IDBTransaction {
-    return this.#db.transaction(stores, 'readwrite', { durability: 'strict' })
+  /** Chrome closes the database for good when the disk is full, so it is opened again when needed. */
+  async #begin(stores: string[], mode: IDBTransactionMode, options?: IDBTransactionOptions): Promise<IDBTransaction> {
+    const connection = this.#db
+    try {
+      return (await connection).transaction(stores, mode, options)
+    } catch (error) {
+      console.warn(error)
+      // Somebody else may have opened it again meanwhile.
+      if (this.#db === connection) this.#db = this.#connect()
+      return (await this.#db).transaction(stores, mode, options)
+    }
+  }
+
+  #read(store: string): Promise<IDBObjectStore> {
+    return this.#begin([store], 'readonly').then((tx) => tx.objectStore(store))
+  }
+
+  #write(...stores: string[]): Promise<IDBTransaction> {
+    return this.#begin(stores, 'readwrite', { durability: 'strict' })
   }
 
   async putTrack(track: TrackRecord): Promise<void> {
-    const tx = this.#write('tracks')
+    const tx = await this.#write('tracks')
     tx.objectStore('tracks').put(track)
     await done(tx)
   }
 
   async patchTrack(trackId: string, patch: Partial<TrackRecord>): Promise<void> {
-    const tx = this.#write('tracks')
+    const tx = await this.#write('tracks')
     const finished = done(tx)
     const tracks = tx.objectStore('tracks')
     const current = (await result(tracks.get(trackId))) as TrackRecord | undefined
@@ -56,29 +81,29 @@ export class Store {
     if (!current) throw new Error('Unknown track')
   }
 
-  tracks(): Promise<TrackRecord[]> {
-    return result(this.#db.transaction('tracks').objectStore('tracks').getAll())
+  async tracks(): Promise<TrackRecord[]> {
+    return result((await this.#read('tracks')).getAll())
   }
 
   /** Pass `track` if its record isn't on disk yet, so that a chunk is never there without it. */
   async putChunk(chunk: ChunkMeta, bytes: ArrayBuffer, track?: TrackRecord): Promise<void> {
-    const tx = this.#write('chunks', 'data', ...(track ? ['tracks'] : []))
+    const tx = await this.#write('chunks', 'data', ...(track ? ['tracks'] : []))
     if (track) tx.objectStore('tracks').put(track)
     tx.objectStore('chunks').put(chunk)
     tx.objectStore('data').put(bytes, [chunk.trackId, chunk.seq])
     await done(tx)
   }
 
-  chunks(trackId: string): Promise<ChunkMeta[]> {
-    return result(this.#db.transaction('chunks').objectStore('chunks').getAll(ofTrack(trackId)))
+  async chunks(trackId: string): Promise<ChunkMeta[]> {
+    return result((await this.#read('chunks')).getAll(ofTrack(trackId)))
   }
 
-  bytes(trackId: string, seq: number): Promise<ArrayBuffer | undefined> {
-    return result(this.#db.transaction('data').objectStore('data').get([trackId, seq]))
+  async bytes(trackId: string, seq: number): Promise<ArrayBuffer | undefined> {
+    return result((await this.#read('data')).get([trackId, seq]))
   }
 
   async markSent(trackId: string, seq: number): Promise<void> {
-    const tx = this.#write('chunks')
+    const tx = await this.#write('chunks')
     const finished = done(tx)
     const chunks = tx.objectStore('chunks')
     const chunk = (await result(chunks.get([trackId, seq]))) as ChunkMeta | undefined
@@ -88,7 +113,7 @@ export class Store {
 
   /** Deletes the bytes of the oldest sent chunk. Returns how many, or 0 if there is nothing to delete. */
   async freeOldestSent(): Promise<number> {
-    const tx = this.#write('chunks', 'data')
+    const tx = await this.#write('chunks', 'data')
     const finished = done(tx)
     const data = tx.objectStore('data')
     const [keys, chunks] = await Promise.all([
@@ -106,7 +131,7 @@ export class Store {
 
   /** Refuses if a chunk of the take has not been sent, unless forced. */
   async deleteTake(sessionId: string, takeId: string, { force = false } = {}): Promise<void> {
-    const tx = this.#write('tracks', 'chunks', 'data')
+    const tx = await this.#write('tracks', 'chunks', 'data')
     const finished = done(tx)
     const tracks = (await result(tx.objectStore('tracks').getAll())) as TrackRecord[]
     const inTake = tracks.filter((t) => t.sessionId === sessionId && t.takeId === takeId)
