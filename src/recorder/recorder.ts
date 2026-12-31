@@ -2,7 +2,7 @@ import { Capture } from './capture.ts'
 import { pickMimeType } from './mime.ts'
 import type { Store } from './store.ts'
 import { TimeoutError, withTimeout } from './timeout.ts'
-import type { Alert, ChunkMeta, Clock, Kind, TrackRecord, Transport } from './types.ts'
+import type { Alert, ChunkMeta, Clock, ClockCheck, Kind, TrackRecord, Transport } from './types.ts'
 import { Uploader } from './uploader.ts'
 
 const MEMORY_CAP = 200 * 1024 * 1024
@@ -17,6 +17,8 @@ export interface RecorderOptions {
   store: Store
   transport: Transport
   clock: Clock
+  /** How the clock was set, to store with each track. */
+  clockCheck?: () => ClockCheck | null
   locks: LockManager
   onSeq(trackId: string, seq: number): void
   onAlert(alert: Alert): void
@@ -85,6 +87,7 @@ export class Recorder {
       startedAtMs: null,
       lastSeq: -1,
       ended: null,
+      clock: null,
       settings: Object.fromEntries(stream.getTracks().map((t) => [t.kind, t.getSettings()])),
     }
     // While the record can't be written, each chunk tries to take it along.
@@ -108,7 +111,7 @@ export class Recorder {
       clock: this.#o.clock,
       makeRecorder: (s, options) => new MediaRecorder(s, options),
       onStart: async (startedAtMs, mimeType) => {
-        await update({ startedAtMs, mimeType })
+        await update({ startedAtMs, mimeType, clock: this.#o.clockCheck?.() ?? null })
         this.uploader.add(track)
       },
       onSeq: (seq, size) => {

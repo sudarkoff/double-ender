@@ -1,4 +1,4 @@
-import type { TrackRecord, Transport, UploadResult } from '../src/recorder/index.ts'
+import type { TrackRecord, Transport, UploadResult } from '../../src/recorder/index.ts'
 
 const RESULTS: Record<number, UploadResult> = { 200: 'sent', 401: 'auth', 403: 'auth', 409: 'conflict', 410: 'gone' }
 /** Asking again gives the same answer. */
@@ -6,14 +6,14 @@ const PERMANENT = [400, 404, 411, 413]
 
 interface Options {
   base: string
-  /** This browser's secret for a session, if it has one. Uploads of an earlier session may still be going on. */
-  secret: (sessionId: string) => string | undefined
+  /** The secret of the person who recorded a track, if this browser has it. It can be from an earlier session. */
+  secret: (track: TrackRecord) => string | undefined
   fetch?: typeof fetch
 }
 
 export function httpTransport(o: Options): Transport {
   const send = async (track: TrackRecord, path: string, init: RequestInit): Promise<UploadResult> => {
-    const secret = o.secret(track.sessionId)
+    const secret = o.secret(track)
     if (!secret) return 'auth'
     const headers = { Authorization: `Bearer ${secret}`, ...init.headers }
     try {

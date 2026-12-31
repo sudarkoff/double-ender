@@ -40,7 +40,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS tracks (
     id TEXT PRIMARY KEY, take_id TEXT NOT NULL, participant_id TEXT NOT NULL, kind TEXT NOT NULL, mime_type TEXT NOT NULL,
     started_at_ms REAL, reported_seq INTEGER NOT NULL DEFAULT -1, last_seq INTEGER NOT NULL DEFAULT -1, ended TEXT,
-    settings TEXT NOT NULL, stored INTEGER NOT NULL DEFAULT 0, stored_to_ms REAL
+    settings TEXT NOT NULL, clock TEXT, stored INTEGER NOT NULL DEFAULT 0, stored_to_ms REAL
   );
   CREATE TABLE IF NOT EXISTS chunks (
     track_id TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
@@ -72,6 +72,7 @@ type TrackRow = {
   last_seq: number
   ended: StoredTrack['ended']
   settings: string
+  clock: string | null
   /** How many chunks have arrived. Counting them each time would read too many rows. */
   stored: number
   stored_to_ms: number | null
@@ -225,10 +226,12 @@ export class Session extends DurableObject<Env> {
     if (existing && (existing.take_id !== t.takeId || existing.kind !== t.kind)) return refuse(409)
     // The end is only ever set by completeTrack, so a late repeat can't reopen a track.
     this.#sql.exec(
-      `INSERT INTO tracks (id, take_id, participant_id, kind, mime_type, started_at_ms, settings) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO tracks (id, take_id, participant_id, kind, mime_type, started_at_ms, settings, clock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET mime_type = excluded.mime_type, 
-         started_at_ms = coalesce(excluded.started_at_ms, started_at_ms), settings = excluded.settings`,
+         started_at_ms = coalesce(excluded.started_at_ms, started_at_ms), settings = excluded.settings,
+         clock = coalesce(excluded.clock, clock)`,
       t.trackId, t.takeId, who.participantId, t.kind, t.mimeType, t.startedAtMs, JSON.stringify(t.settings),
+      t.clock && JSON.stringify(t.clock),
     )
     this.#sql.exec('INSERT OR IGNORE INTO take_people VALUES (?, ?)', t.takeId, who.participantId)
     if (!existing) await this.#changedLate(t.takeId)
@@ -613,7 +616,7 @@ export class Session extends DurableObject<Env> {
         reportedSeq: t.reported_seq,
         lastSeq: t.last_seq,
         ended: t.ended,
-        clock: null,
+        clock: t.clock === null ? null : (JSON.parse(t.clock) as StoredTrack['clock']),
         settings: JSON.parse(t.settings) as Record<string, unknown>,
         chunks: this.#sql
           .exec<StoredChunk & Record<string, SqlStorageValue>>(

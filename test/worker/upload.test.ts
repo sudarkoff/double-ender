@@ -121,7 +121,7 @@ test('bad IDs, numbers and headers are refused', async () => {
 })
 
 test('a track record is checked', async () => {
-  const bad = [{ sessionId: 'other' }, { takeId: 'a/b' }, { kind: '../../cam' }, { mimeType: 5 }, { startedAtMs: 'x' }, { settings: null }]
+  const bad = [{ sessionId: 'other' }, { takeId: 'a/b' }, { kind: '../../cam' }, { mimeType: 5 }, { startedAtMs: 'x' }, { settings: null }, { clock: 5 }]
   for (const over of bad) expect([over, await register({ trackId: 'new', ...over })]).toEqual([over, 400])
   expect(await complete({ ended: 'stopped', lastSeq: 0 }, 'other')).toBe(400)
   expect(await complete({ ended: 'stopped', lastSeq: 1.5 })).toBe(400)

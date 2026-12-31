@@ -27,7 +27,7 @@ const person = async (role: 'host' | 'guest' = 'host') => {
 }
 const record = (over: Partial<TrackRecord>): TrackRecord => ({
   trackId: 'mic', sessionId, takeId: '', participantId: '', kind: 'mic', mimeType: 'audio/webm', startedAtMs: 5,
-  lastSeq: -1, ended: null, settings: { a: 1 }, ...over,
+  lastSeq: -1, ended: null, clock: null, settings: { a: 1 }, ...over,
 })
 const chunk = (seq: number, sha256 = 'x') => ({ seq, bytes: 3, sha256, startMs: seq, endMs: seq + 1 })
 const manifests = async () => {
@@ -294,4 +294,12 @@ test('registering again without a start time keeps the first one', async () => {
   await ok(session.stopTake(takeId))
   const [manifest] = await manifests()
   expect(manifest?.tracks).toContainEqual(expect.objectContaining({ id: 'mic', startedAtMs: 5 }))
+})
+
+test('the manifest shows how each clock was set', async () => {
+  const { host, takeId, mic } = await readyToStop()
+  await ok(session.registerTrack(host, { ...mic, clock: { offsetMs: -412, roundTripMs: 38 } }))
+  await ok(session.stopTake(takeId))
+  const [manifest] = await manifests()
+  expect(manifest?.tracks).toMatchObject([{ clock: { offsetMs: -412, roundTripMs: 38 } }, { clock: null }])
 })

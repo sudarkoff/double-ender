@@ -64,6 +64,13 @@ export function readText(value: unknown, max: number, name: string): string {
   return text
 }
 
+function readClock(value: unknown): TrackRecord['clock'] {
+  if (value === null || value === undefined) return null
+  const { offsetMs, roundTripMs } = Object(value)
+  if (!Number.isFinite(offsetMs) || !Number.isFinite(roundTripMs)) throw new HttpError(400, 'Bad clock')
+  return { offsetMs, roundTripMs }
+}
+
 export async function readRecord(request: Request, sessionId: string, trackId?: string): Promise<TrackRecord> {
   const r = await readJson(request)
   const record: TrackRecord = {
@@ -76,6 +83,7 @@ export async function readRecord(request: Request, sessionId: string, trackId?: 
     startedAtMs: r.startedAtMs as number | null,
     lastSeq: r.lastSeq as number,
     ended: r.ended as TrackRecord['ended'],
+    clock: readClock(r.clock),
     settings: r.settings as Record<string, unknown>,
   }
   if (record.startedAtMs !== null && !Number.isFinite(record.startedAtMs)) throw new HttpError(400, 'Bad startedAtMs')

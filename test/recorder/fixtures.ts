@@ -11,6 +11,7 @@ export const track = (over: Partial<TrackRecord> = {}): TrackRecord => ({
   startedAtMs: 0,
   lastSeq: -1,
   ended: null,
+  clock: null,
   settings: {},
   ...over,
 })

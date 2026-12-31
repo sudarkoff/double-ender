@@ -20,7 +20,7 @@ async function call2() {
 
 const track = (who: Member, takeId: string, over: object = {}) => ({
   trackId: 'cam', sessionId: who.sessionId, takeId, participantId: who.participantId, kind: 'cam' as const,
-  mimeType: 'video/mp4', startedAtMs: 5, lastSeq: -1, ended: null, settings: {}, ...over,
+  mimeType: 'video/mp4', startedAtMs: 5, lastSeq: -1, ended: null, clock: null, settings: {}, ...over,
 })
 const chunk = (seq: number) => ({ seq, bytes: 3, sha256: 'x', startMs: seq, endMs: seq + 1 })
 
