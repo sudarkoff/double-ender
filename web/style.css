@@ -3,6 +3,7 @@
   --mist-deep: #bccbcf;
   --ink: #14262e;
   --red: #b3261e;
+  --burgundy: #74303a;
   --yellow: #f4c63d;
   --yellow-deep: #d4a51f;
   --green: #1c6650;
@@ -11,7 +12,7 @@
   --track: var(--mist-deep);
 }
 /* The whole page takes the color of its state, so that it can be told from across the room. */
-[data-tone='recording'] { --bg: var(--red); --fg: #fff; }
+[data-tone='recording'] { --bg: var(--burgundy); --fg: #fff; }
 [data-tone='uploading'] { --bg: var(--yellow); --track: var(--yellow-deep); }
 [data-tone='done'] { --bg: var(--green); --fg: #fff; }
 
@@ -49,12 +50,12 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .quiet { min-height: 44px; padding: 0 20px; border: 2px solid currentColor; background: transparent; font-size: 17px; }
 .huge { min-height: 88px; padding: 0 56px; font-size: 32px; }
 .record { background: var(--red); }
-[data-tone='recording'] .main { background: #fff; color: var(--red); }
+[data-tone='recording'] .main { background: #fff; color: var(--burgundy); }
 [data-tone='done'] .main { background: #fff; color: var(--green); }
 
 .switch { display: flex; border: 2px solid currentColor; border-radius: 100px; }
 .switch button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 100px; background: transparent; font-size: 17px; font-weight: 700; }
-.switch button[aria-pressed='true'] { background: #fff; color: var(--red); }
+.switch button[aria-pressed='true'] { background: #fff; color: var(--burgundy); }
 
 .tiles { position: relative; flex: 1; min-height: 340px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
 .tile { position: relative; overflow: hidden; border-radius: 12px; background: var(--mist-deep); color: var(--ink); display: grid; place-items: center; min-height: 0; }
@@ -94,7 +95,7 @@ legend { padding: 0; }
 .badge { flex: 0 0 210px; padding: 8px 14px; border-radius: 18px; text-align: center; font-size: 17px; font-weight: 700; background: #fff; color: var(--ink); }
 .badge[data-tone='uploading'] { background: var(--yellow); }
 .badge[data-tone='done'] { background: var(--green); color: #fff; }
-.badge[data-tone='recording'] { background: var(--red); color: #fff; }
+.badge[data-tone='recording'] { background: var(--burgundy); color: #fff; }
 .badge[data-tone='missing'] { background: var(--ink); color: #fff; }
 .notice .quiet { flex: none; }
 .notice { padding: 14px 18px; border-radius: 12px; background: var(--ink); color: #fff; max-width: none; }
