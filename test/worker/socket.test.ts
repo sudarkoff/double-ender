@@ -37,6 +37,8 @@ test('everyone gets the full state on connecting, also after an eviction', async
     ],
   })
   george.send({ ...ready, headphones: false })
+  george.send({ type: 'trouble', trouble: 'slow-camera' })
+  expect(person(await george.state(), 'George')).toMatchObject({ trouble: 'slow-camera' })
   george.send({ type: 'trouble', trouble: 'stall' })
   await george.state()
   await evictDurableObject(session)

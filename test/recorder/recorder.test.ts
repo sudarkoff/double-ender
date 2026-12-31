@@ -5,6 +5,7 @@ import { Recorder } from '../../src/recorder/recorder.ts'
 import { Store } from '../../src/recorder/store.ts'
 import type { Alert, Transport, UploadResult } from '../../src/recorder/types.ts'
 import { FakeMediaRecorder, FakeStream, settle } from './fakes.ts'
+import { fragment, header } from './mp4.ts'
 
 const ids = { sessionId: 's1', takeId: 't1', participantId: 'p1' }
 let recorders: FakeMediaRecorder[]
@@ -29,6 +30,7 @@ async function setup(answer: UploadResult | Promise<UploadResult> = 'sent') {
   const alerts: Alert[] = []
   const locks: string[] = []
   const sent: string[] = []
+  const slow: boolean[] = []
   const transport: Transport = {
     register: async () => 'sent',
     putChunk: async (t, c) => {
@@ -51,6 +53,7 @@ async function setup(answer: UploadResult | Promise<UploadResult> = 'sent') {
     onSeq: () => {},
     onAlert: (a) => alerts.push(a),
     onTakeDone: () => {},
+    onSlow: (isSlow) => slow.push(isSlow),
   })
   const start = async () => {
     await recorder.start(ids, new FakeStream() as unknown as MediaStream)
@@ -60,7 +63,7 @@ async function setup(answer: UploadResult | Promise<UploadResult> = 'sent') {
     mic.begin()
     return { cam, mic }
   }
-  return { store, recorder, alerts, locks, sent, start }
+  return { store, recorder, alerts, locks, sent, slow, start }
 }
 
 const full = (name: string) => () => Promise.reject(new DOMException('full', name))
@@ -237,4 +240,14 @@ test('leaving for another browser ends the tracks as interrupted, without an ala
   await recorder.stop('interrupted')
   expect((await store.tracks()).map((t) => t.ended)).toEqual(['interrupted', 'interrupted'])
   expect(alerts).toEqual([])
+})
+
+test('a slow picture is reported once, and so is its return, and everything is still sent', async () => {
+  const { start, slow, sent } = await setup()
+  const { cam, mic } = await start()
+  for (const piece of [header(), fragment(4, 120), fragment(4, 5), fragment(4, 5), fragment(4, 120)]) cam.data(piece)
+  mic.data('sound')
+  await settle()
+  expect(slow).toEqual([true, false])
+  expect(sent).toHaveLength(6)
 })

@@ -1,4 +1,5 @@
 import { Capture } from './capture.ts'
+import { FrameRate } from './frames.ts'
 import { pickMimeType } from './mime.ts'
 import type { Store } from './store.ts'
 import { TimeoutError, withTimeout } from './timeout.ts'
@@ -23,6 +24,8 @@ export interface RecorderOptions {
   onSeq(trackId: string, seq: number): void
   onAlert(alert: Alert): void
   onTakeDone(sessionId: string, takeId: string): void
+  /** The recorded picture has become far too slow, or is fine again. */
+  onSlow?(isSlow: boolean): void
 }
 
 export interface TakeIds {
@@ -109,6 +112,8 @@ export class Recorder {
       if (!failure) saved = true
       return failure
     }
+    const rate = kind === 'cam' ? new FrameRate() : undefined
+    let isSlow = false
     const capture = new Capture({
       track,
       stream,
@@ -122,7 +127,12 @@ export class Recorder {
         this.#saving.set(`${track.trackId}/${seq}`, size)
         this.#o.onSeq(track.trackId, seq)
       },
-      onChunk: async (chunk, bytes) => this.#onChunk(track, chunk, bytes, await saveChunk(chunk, bytes)),
+      onChunk: async (chunk, bytes) => {
+        this.#onChunk(track, chunk, bytes, await saveChunk(chunk, bytes))
+        const wasSlow = isSlow
+        isSlow = rate?.add(bytes) ?? false
+        if (isSlow !== wasSlow) this.#o.onSlow?.(isSlow)
+      },
       onEnd: async (ended, lastSeq) => {
         await update({ ended, lastSeq })
         this.uploader.finish(track)

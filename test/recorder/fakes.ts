@@ -22,8 +22,8 @@ export class FakeMediaRecorder extends EventTarget {
   begin() {
     this.dispatchEvent(new Event('start'))
   }
-  data(text: string) {
-    this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob([text]) }))
+  data(content: string | Uint8Array<ArrayBuffer>) {
+    this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob([content]) }))
   }
   stop() {
     if (this.state === 'inactive') throw new DOMException('inactive', 'InvalidStateError')

@@ -1,5 +1,6 @@
 import { type Alert, Recorder, recover, saveCopy, ServerClock, Store, type TrackRecord } from '../../src/recorder/index.ts'
 import type { Command, SessionState, Trouble } from '../../src/shared/protocol.ts'
+import { openFile, removeFiles } from './browser.ts'
 import { Follower } from './follower.ts'
 import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
@@ -8,12 +9,6 @@ import { forgetMembership, forgetMemberships, type Membership, saveMembership, s
 import { Standstill, TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
-
-declare global {
-  interface Window {
-    showSaveFilePicker(options: { suggestedName: string }): Promise<{ createWritable(): Promise<WritableStream<Uint8Array>> }>
-  }
-}
 
 /** Connecting usually takes a second or two, and that needs no message. */
 const CALL_DOWN_MS = 5000
@@ -39,6 +34,8 @@ export class Call {
   takeId: string | null = null
   /** The last thing that went wrong on this computer. */
   trouble: Trouble | null = null
+  /** The recorded picture is far too slow at the moment. */
+  #isSlow = false
   /** Tracks that the server won't take in full. The person can save and send them by hand. */
   readonly stuck = new Map<string, TrackRecord & { isSaved?: boolean }>()
   readonly timeLeft = new TimeLeft()
@@ -81,6 +78,11 @@ export class Call {
       locks: navigator.locks,
       onSeq: (trackId, seq) => this.#socket?.reportSeq(trackId, seq),
       onAlert: (alert) => void this.#alert(alert).catch(console.error),
+      onSlow: (isSlow) => {
+        // The last pieces are read after the take is over.
+        this.#isSlow = isSlow && this.takeId !== null
+        this.#tellTrouble()
+      },
       onTakeDone: (sessionId, takeId) => {
         // All of it is in, so what went wrong on the way no longer matters.
         for (const t of this.stuck.values()) if (t.takeId === takeId) this.stuck.delete(t.trackId)
@@ -105,6 +107,8 @@ export class Call {
       isLive,
       onChange: (takeId) => {
         this.takeId = takeId
+        this.#isSlow = false
+        this.#tellTrouble()
         if (takeId) this.#setTrouble(null)
         else void this.#checkDevices()
         this.#onChange()
@@ -120,6 +124,7 @@ export class Call {
   static async open(onChange: () => void): Promise<Call> {
     const call = new Call(await Store.open(), onChange)
     await call.#recover()
+    void removeFiles().catch(console.error)
     addEventListener('beforeunload', (event) => {
       if (call.takeId || call.pending > 0) event.preventDefault()
     })
@@ -150,6 +155,14 @@ export class Call {
     // An earlier recording may have been for someone else.
     const mine = this.#recorder.uploader.unsent.filter((t) => t.sessionId === this.member?.sessionId)
     return mine.map((t) => ({ ...t, isSaved: this.#savedEarly.has(t.trackId) }))
+  }
+
+  /**
+   * The camera is far too slow, and a new start may help. With any other trouble in this take,
+   * a part of it may only be in memory, and a reload would lose that.
+   */
+  get shouldReload(): boolean {
+    return this.#isSlow && (this.trouble === null || this.trouble === 'auth')
   }
 
   /** The person this page belongs to. */
@@ -199,6 +212,7 @@ export class Call {
           this.#closeDevices()
           if (why !== 'deleted') return
           forgetMembership(member)
+          await removeFiles(member.sessionId).catch(console.error)
           await this.#recorder.uploader.forget(member.sessionId)
           this.#onChange()
         })
@@ -206,7 +220,7 @@ export class Call {
       },
     })
     // It may have started while an earlier recording was being picked up.
-    this.#socket.setTrouble(this.trouble)
+    this.#tellTrouble()
   }
 
   /** Opens the camera and microphone, or changes to others. */
@@ -247,8 +261,9 @@ export class Call {
 
   async save(track: TrackRecord): Promise<void> {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
-    const file = await window.showSaveFilePicker({ suggestedName })
-    const missing = await saveCopy(this.#store, track.trackId, await file.createWritable(), this.#recorder.uploader.inMemory(track.trackId))
+    const file = await openFile(suggestedName, track.sessionId)
+    const missing = await saveCopy(this.#store, track.trackId, file.out, this.#recorder.uploader.inMemory(track.trackId))
+    await file.done()
     if (this.stuck.has(track.trackId)) this.stuck.set(track.trackId, { ...track, isSaved: true })
     else if (missing.length === 0) this.#savedEarly.add(track.trackId)
     else this.hasGap = true
@@ -346,7 +361,11 @@ export class Call {
 
   #setTrouble(trouble: Trouble | null): void {
     this.trouble = trouble
-    this.#socket?.setTrouble(trouble)
+    this.#tellTrouble()
+  }
+
+  #tellTrouble(): void {
+    this.#socket?.setTrouble(this.shouldReload ? 'slow-camera' : this.trouble)
     this.#onChange()
   }
 
@@ -388,11 +407,6 @@ export class Call {
 /** Deletes what an earlier page left of a session that no longer exists. */
 export async function forgetSession(sessionId: string): Promise<void> {
   forgetMemberships(sessionId)
+  await removeFiles(sessionId).catch(console.error)
   await (await Store.open()).deleteSession(sessionId)
-}
-
-/** This page needs Chrome's recorder, and a computer that stays awake. */
-export function isSupported(): boolean {
-  const { userAgentData } = navigator as { userAgentData?: { mobile: boolean; brands: { brand: string }[] } }
-  return userAgentData !== undefined && !userAgentData.mobile && userAgentData.brands.some((b) => b.brand === 'Chromium')
 }

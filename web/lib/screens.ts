@@ -1,11 +1,12 @@
 import type { TrackRecord } from '../../src/recorder/types.ts'
 import type { Person } from '../../src/shared/protocol.ts'
+import { isSafari } from './browser.ts'
 import { type Call, isAbort } from './call.ts'
 import type { LiveCall } from './live.ts'
 import { type Devices, type Level, levelHint, watchLevel } from './media.ts'
 import { action, h, progressBar, type Screen, setText } from './ui.ts'
 
-export const unsupported = 'This needs an up-to-date Chrome or Edge on a laptop or desktop computer.'
+export const unsupported = 'This needs an up-to-date Chrome, Edge or Safari on a laptop or desktop computer.'
 
 const LEVELS: Record<Level, string> = {
   silent: 'We can’t hear you',
@@ -16,7 +17,10 @@ const LEVELS: Record<Level, string> = {
 
 export function mediaError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : ''
-  if (name === 'NotAllowedError') return 'Your browser is blocking the camera or microphone. Click the icon at the left of the address bar, allow both, and try again.'
+  if (name === 'NotAllowedError') {
+    const where = isSafari() ? 'In the Safari menu at the top of the screen, open the settings for this website' : 'Click the icon at the left of the address bar'
+    return `Your browser is blocking the camera or microphone. ${where}, allow both, and try again.`
+  }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'We can’t find a camera and a microphone. Plug them in and try again.'
   if (name === 'NotReadableError') return 'Another app is using your camera or microphone. Close it and try again.'
   return 'Something went wrong. Reload the page and try again.'
@@ -70,6 +74,7 @@ export function playOthers(live: LiveCall): () => void {
 /** What to say when the call or its backup is in trouble. The recording comes first, so being offline does too. */
 export function callNotice(call: Call, offline: string): string {
   if (!call.online) return offline
+  if (call.shouldReload) return 'Your camera has slowed down. Reload this page to fix it. The recording so far is safe.'
   if (call.isCallDown) return 'You can’t see or hear each other yet. We’re connecting the call. Recording works either way.'
   return call.state?.backup === 'failed' ? 'The backup of the call isn’t running. The real recording is fine.' : ''
 }
@@ -195,10 +200,19 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
 export function saveCopies(call: Call, sendTo: string) {
   const element = h('div', { className: 'stack' })
   const render = keyed(element)
+  const notice = h('p', { className: 'notice', role: 'alert' })
+  const failed = (error: unknown) => {
+    // They closed the window for saving.
+    if (!isAbort(error)) setText(notice, 'That file couldn’t be saved. The disk may be too full. Make some room and try again.')
+  }
+  const save = (track: Track) => {
+    setText(notice, '')
+    return call.save(track)
+  }
   type Track = TrackRecord & { isSaved?: boolean }
   const key = (tracks: Track[]) => tracks.map((t) => `${t.trackId} ${t.isSaved}`).join()
   const buttons = (tracks: Track[]) => h('div', { className: 'row' }, ...tracks.map((track) =>
-    action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => call.save(track), console.error)))
+    action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => save(track), failed)))
   return {
     element,
     update() {
@@ -210,6 +224,7 @@ export function saveCopies(call: Call, sendTo: string) {
           call.hasGap && h('p', {}, 'A file you saved isn’t complete. Keep this page open too.'),
         ].filter((e) => e !== false) : []),
         ...(stuck.length ? [h('p', {}, `Part of the recording couldn’t be uploaded. Save a copy of each file and send it to ${sendTo}.`), buttons(stuck)] : []),
+        ...(failing.length + stuck.length ? [notice] : []),
       ])
     },
   }

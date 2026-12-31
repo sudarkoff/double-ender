@@ -1,7 +1,8 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
 import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
-import { Call, isSupported } from './lib/call.ts'
+import { isSupported } from './lib/browser.ts'
+import { Call } from './lib/call.ts'
 import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, timeText, totalLength } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText, TimeLeft } from './lib/progress.ts'
@@ -61,9 +62,13 @@ async function hasLink({ id, link }: Person): Promise<boolean> {
 
 /** Copies a guest's link. If they were removed, or it was made on another computer, a new one replaces it. */
 async function copyLink(sessionId: string, person: Person): Promise<void> {
-  if (!(await hasLink(person)))
-    saveLink(person.id, (await api<{ token: string }>(`/${sessionId}/invites/${person.id}`, 'POST')).token)
-  await navigator.clipboard.writeText(localStorage.getItem(linkKey(person.id))!)
+  const link = async () => {
+    if (!(await hasLink(person)))
+      saveLink(person.id, (await api<{ token: string }>(`/${sessionId}/invites/${person.id}`, 'POST')).token)
+    return new Blob([localStorage.getItem(linkKey(person.id))!], { type: 'text/plain' })
+  }
+  // Safari only lets a page copy right after a click, so the text comes later.
+  await navigator.clipboard.write([new ClipboardItem({ 'text/plain': link() })])
 }
 
 function showCopied(button: HTMLButtonElement, text: string): void {
@@ -510,7 +515,7 @@ async function openSession(sessionId: string): Promise<void> {
 const isSettled = (state: SessionState | undefined) => state !== undefined && state.takes.every((t) => t.status !== 'waiting')
 
 async function start(): Promise<void> {
-  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this in Chrome or Edge', unsupported))
+  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this in another browser', unsupported))
   const sessionId = location.pathname.split('/')[2]
   if (sessionId) return openSession(sessionId)
   const sessions = await api<Summary[]>('')

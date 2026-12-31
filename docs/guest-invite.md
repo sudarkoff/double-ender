@@ -15,7 +15,7 @@ It opens in your browser, so there's nothing to install and no account to create
 **What you'll need**
 
 - A laptop or desktop computer. Phones and tablets won't work.
-- An up-to-date Chrome or Edge. Safari and Firefox won't work.
+- An up-to-date Chrome or Edge, or Safari 26 or later on a Mac. Firefox won't work.
 - Headphones, so that your microphone doesn't pick up my voice. Wired ones are best, because Bluetooth can put the sound out of sync.
 - A camera and a microphone. The ones in your laptop are fine if that's what you have.
 - At least 10 GB of free disk space.
