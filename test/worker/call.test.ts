@@ -147,3 +147,12 @@ test('someone whose removal is still due is not let back in with the old token',
   expect(await status(join(me))).toBe(200)
   expect(removed().length).toBeGreaterThan(2)
 })
+
+test('someone who has been in the call for days can still be put out', async () => {
+  const { sessionId, guest } = await newSession()
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 48 * 3600_000 })
+  await json(join(guest))
+  vi.useRealTimers()
+  await json(host(`/${sessionId}/invites/${guest.participantId}`, 'DELETE'))
+  await expect.poll(removed).toEqual([guest.participantId])
+})

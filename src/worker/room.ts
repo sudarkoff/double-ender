@@ -3,6 +3,8 @@ import type { Env } from './env.ts'
 import { backupFolder, MAX_BACKUP_S, Realtime } from './realtime.ts'
 
 const TOKEN_MS = 24 * 3600_000
+/** By then every token has long expired. */
+const KEEP_TRYING_MS = 7 * TOKEN_MS
 const CHECK_MS = 60_000
 /**
  * When two people enter an empty meeting within about 0.2 seconds, RealtimeKit often never delivers one of
@@ -13,7 +15,7 @@ const APART_MS = 1500
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meeting (id TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS call_people (
-    person_id TEXT PRIMARY KEY, participant_id TEXT NOT NULL, expires_at_ms INTEGER NOT NULL, is_out INTEGER NOT NULL DEFAULT 0
+    person_id TEXT PRIMARY KEY, participant_id TEXT NOT NULL, out_at_ms INTEGER
   );
   CREATE TABLE IF NOT EXISTS backups (
     take_id TEXT PRIMARY KEY, recording_id TEXT, status TEXT NOT NULL, checked_at_ms INTEGER NOT NULL
@@ -58,9 +60,8 @@ export class Room {
     })
     // Otherwise an old token would work again, and the removal would hit the new visit.
     await this.#removeOut(person.id)
-    const expiresAtMs = Date.now() + TOKEN_MS
-    const { id, token } = await realtime.addPerson(meetingId, person, expiresAtMs)
-    this.#o.sql.exec('INSERT OR REPLACE INTO call_people VALUES (?, ?, ?, 0)', id, person.id, expiresAtMs)
+    const { id, token } = await realtime.addPerson(meetingId, person, Date.now() + TOKEN_MS)
+    this.#o.sql.exec('INSERT OR REPLACE INTO call_people VALUES (?, ?, NULL)', id, person.id)
     const waitMs = Math.max(this.#nextEntryMs - Date.now(), 0)
     this.#nextEntryMs = Date.now() + waitMs + APART_MS
     await scheduler.wait(waitMs)
@@ -70,7 +71,7 @@ export class Room {
   /** Makes someone's token useless, or everyone's. It is tried until it worked. */
   putOut(participantId?: string): void {
     this.#o.sql.exec(SCHEMA)
-    this.#o.sql.exec('UPDATE call_people SET is_out = 1 WHERE participant_id = coalesce(?, participant_id)', participantId ?? null)
+    this.#o.sql.exec('UPDATE call_people SET out_at_ms = ? WHERE out_at_ms IS NULL AND participant_id = coalesce(?, participant_id)', Date.now(), participantId ?? null)
     this.#o.waitUntil(this.#removeOut().catch(console.error))
   }
 
@@ -96,7 +97,7 @@ export class Room {
 
   /** Whether someone still has to be put out, or a backup of an earlier take may not be over. */
   get isLoose(): boolean {
-    return this.#realtime() !== null && (this.#peopleOut().length > 0 || this.#hasLooseBackup())
+    return this.#realtime() !== null && (this.#peopleOut().some((p) => p.atMs > Date.now() - KEEP_TRYING_MS) || this.#hasLooseBackup())
   }
 
   /** Tries again what is still open. */
@@ -173,24 +174,24 @@ export class Room {
   }
 
   /** The people whose tokens have to be made useless. */
-  #peopleOut(participantId?: string): string[] {
+  #peopleOut(participantId?: string): { id: string; atMs: number }[] {
     this.#o.sql.exec(SCHEMA)
-    return this.#o.sql.exec<{ id: string }>(
-      'SELECT person_id AS id FROM call_people WHERE is_out = 1 AND expires_at_ms > ? AND participant_id = coalesce(?, participant_id)',
-      Date.now(), participantId ?? null,
-    ).toArray().map(({ id }) => id)
+    return this.#o.sql.exec<{ id: string; atMs: number }>(
+      'SELECT person_id AS id, out_at_ms AS atMs FROM call_people WHERE out_at_ms IS NOT NULL AND participant_id = coalesce(?, participant_id)',
+      participantId ?? null,
+    ).toArray()
   }
 
   async #removeOut(participantId?: string): Promise<void> {
     const [realtime, meetingId, people] = [this.#realtime(), this.#meetingId(), this.#peopleOut(participantId)]
     if (!realtime || !meetingId || people.length === 0) return
-    const results = await Promise.allSettled(people.map(async (id) => {
+    const results = await Promise.allSettled(people.map(async ({ id }) => {
       await realtime.removePerson(meetingId, id)
       this.#o.sql.exec('DELETE FROM call_people WHERE person_id = ?', id)
     }))
     const failed = results.find((r) => r.status === 'rejected')
     if (!failed) return
-    this.#o.onLoose()
+    if (this.isLoose) this.#o.onLoose()
     throw failed.reason
   }
 

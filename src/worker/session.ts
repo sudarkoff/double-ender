@@ -346,10 +346,10 @@ export class Session extends DurableObject<Env> {
     if (!session.ok && session.status !== 410) return session
     this.#sql.exec('UPDATE session SET deleted = 1')
     for (const socket of this.#sockets()) this.#dismiss(socket, CLOSED.deleted)
-    this.#room.sync(this.#sessionRow().id, true)
-    this.#room.putOut()
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.
     await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
+    this.#room.sync(this.#sessionRow().id, true)
+    this.#room.putOut()
     await this.#enqueue(() => this.#sweep())
     return OK
   }
