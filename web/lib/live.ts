@@ -1,0 +1,218 @@
+import type RealtimeKitClient from '@cloudflare/realtimekit'
+import type { Score } from './health.ts'
+
+type Sdk = Pick<typeof RealtimeKitClient, 'init'>
+type Meeting = Awaited<ReturnType<Sdk['init']>>
+
+/** Someone else in the call. */
+export interface Other {
+  /** Their ID in our session. */
+  id: string
+  video: MediaStreamTrack | null
+  audio: MediaStreamTrack | null
+}
+
+export interface LiveCallOptions {
+  /** Asks our server for a token. */
+  token(): Promise<string>
+  load?: () => Promise<Sdk>
+  onChange(): void
+  /** How well what this computer sends gets through. */
+  onScore(score: Score): void
+}
+
+const JOIN_TIMEOUT_MS = 30_000
+const MAX_WAIT_S = 30
+
+/** Loaded only when it is needed, so that a failure can't stop the page. */
+const loadSdk = async (): Promise<Sdk> => (await import('@cloudflare/realtimekit')).default
+
+/**
+ * The live call. It works from clones of the camera and microphone, and keeps trying by itself.
+ * The recording neither waits for it nor hears of its troubles.
+ */
+export class LiveCall {
+  state: 'off' | 'connecting' | 'on' = 'off'
+  readonly others = new Map<string, Other>()
+  readonly #o: LiveCallOptions
+  #media: MediaStream | null = null
+  #meeting: Meeting | undefined
+  /** The devices whose clones are in the call. */
+  #sent: MediaStream | undefined
+  #clones: MediaStreamTrack[] = []
+  #busy = false
+  #failures = 0
+  #timer: ReturnType<typeof setTimeout> | undefined
+  /** Put out by the host, so it must not come back by itself. */
+  #isOut = false
+
+  constructor(options: LiveCallOptions) {
+    this.#o = options
+  }
+
+  /** Joins with these devices, changes to them, or leaves. */
+  use(media: MediaStream | null): void {
+    if (media === this.#media) return
+    this.#media = media
+    if (!media) {
+      this.#isOut = false
+      this.#failures = 0
+      clearTimeout(this.#timer)
+      this.#timer = undefined
+    }
+    void this.#work()
+  }
+
+  /** Brings the call in line with what is wanted, one step after another. */
+  async #work(): Promise<void> {
+    if (this.#busy || this.#timer) return
+    this.#busy = true
+    try {
+      for (;;) {
+        const media = this.#isOut ? null : this.#media
+        if (!media) {
+          this.#drop()
+          this.#set('off')
+          break
+        }
+        if (!this.#meeting) {
+          this.#set('connecting')
+          await this.#join()
+        } else if (this.#sent !== media) await this.#send(this.#meeting, media)
+        else break
+      }
+    } catch (error) {
+      console.error(error)
+      this.#drop()
+      this.#retry()
+    }
+    this.#busy = false
+    // The devices may have gone while it failed.
+    if (!this.#media && this.state !== 'off') void this.#work()
+  }
+
+  #retry(): void {
+    if (this.#timer || !this.#media) return
+    const seconds = Math.min(2 ** ++this.#failures, MAX_WAIT_S)
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined
+      void this.#work()
+    }, seconds * 1000)
+  }
+
+  async #join(): Promise<void> {
+    let isLate = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        isLate = true
+        reject(new Error('Joining the call took too long'))
+      }, JOIN_TIMEOUT_MS)
+    })
+    const connect = async () => {
+      const [sdk, authToken] = await Promise.all([(this.#o.load ?? loadSdk)(), this.#o.token()])
+      if (isLate) return
+      const meeting = await sdk.init({
+        authToken,
+        defaults: { audio: false, video: false, autoSwitchAudioDevice: false },
+        // Shrinks what is sent. Changing the camera itself would change the recording.
+        overrides: { simulcastConfig: { encodings: [{ scaleResolutionDownBy: 3, maxBitrate: 800_000 }] } },
+      })
+      try {
+        if (!isLate) await meeting.join()
+      } catch (error) {
+        leave(meeting)
+        throw error
+      }
+      if (isLate) return leave(meeting)
+      this.#meeting = meeting
+      this.#listen(meeting)
+    }
+    try {
+      await Promise.race([connect(), timeout])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  #listen(meeting: Meeting): void {
+    const isCurrent = () => meeting === this.#meeting
+    const lost = () => {
+      if (!isCurrent()) return
+      this.#drop()
+      this.#set('connecting')
+      this.#retry()
+    }
+    meeting.self.on('roomLeft', ({ state }) => {
+      if (!isCurrent()) return
+      if (state !== 'kicked') return lost()
+      this.#isOut = true
+      void this.#work()
+    })
+    meeting.meta.on('socketConnectionUpdate', ({ state }) => {
+      if (!isCurrent()) return
+      if (state === 'failed') lost()
+      else this.#set(state === 'connected' ? 'on' : 'connecting')
+    })
+    meeting.self.on('mediaScoreUpdate', ({ kind, isScreenshare, score, scoreStats }) => {
+      if (isCurrent() && !isScreenshare) this.#o.onScore({ kind, score, lossPercent: scoreStats.packetsLostPercentage })
+    })
+    const refresh = () => {
+      if (!isCurrent()) return
+      this.others.clear()
+      for (const peer of meeting.participants.joined.toArray()) {
+        const id = peer.customParticipantId
+        // Someone who reloaded can be there twice for a while. The later one is the page they use.
+        if (id) this.others.set(id, { id, video: (peer.videoEnabled && peer.videoTrack) || null, audio: (peer.audioEnabled && peer.audioTrack) || null })
+      }
+      this.#o.onChange()
+    }
+    for (const event of ['participantJoined', 'participantLeft', 'videoUpdate', 'audioUpdate'] as const) meeting.participants.joined.on(event, refresh)
+    refresh()
+  }
+
+  async #send(meeting: Meeting, media: MediaStream): Promise<void> {
+    const { self } = meeting
+    // While a track is on, the SDK ignores a new one.
+    if (self.videoEnabled) await self.disableVideo()
+    if (self.audioEnabled) await self.disableAudio()
+    if (meeting !== this.#meeting) return
+    this.#stopClones()
+    const [audio, video] = [media.getAudioTracks()[0]?.clone(), media.getVideoTracks()[0]?.clone()]
+    this.#clones = [audio, video].filter((t) => t !== undefined)
+    this.#sent = media
+    if (audio) await self.enableAudio(audio)
+    if (video) await self.enableVideo(video)
+    // The SDK keeps its errors to itself.
+    if (meeting === this.#meeting && ((audio && !self.audioEnabled) || (video && !self.videoEnabled))) throw new Error('The call didn’t take the camera or microphone')
+    if (meeting !== this.#meeting) return
+    this.#failures = 0
+    this.#set('on')
+  }
+
+  #drop(): void {
+    const meeting = this.#meeting
+    this.#meeting = undefined
+    this.#sent = undefined
+    this.#stopClones()
+    if (this.others.size > 0) {
+      this.others.clear()
+      this.#o.onChange()
+    }
+    if (meeting) leave(meeting)
+  }
+
+  #stopClones(): void {
+    for (const track of this.#clones.splice(0)) track.stop()
+  }
+
+  #set(state: LiveCall['state']): void {
+    if (state === this.state) return
+    this.state = state
+    this.#o.onChange()
+  }
+}
+
+function leave(meeting: Meeting): void {
+  Promise.resolve(meeting.leave()).catch(console.error)
+}
