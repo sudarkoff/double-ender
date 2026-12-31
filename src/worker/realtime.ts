@@ -18,6 +18,8 @@ class RequestError extends Error {
   }
 }
 
+const isNotFound = (error: unknown) => error instanceof RequestError && error.status === 404
+
 export class Realtime {
   readonly #account: string
   readonly #app: string
@@ -63,11 +65,8 @@ export class Realtime {
       this.#request('DELETE', `/meetings/${meetingId}/participants/${id}`),
       this.#request('POST', `/meetings/${meetingId}/active-session/kick`, { participant_ids: [id] }),
     ])
-    for (const result of results) if (result.status === 'rejected') throw result.reason
-  }
-
-  async empty(meetingId: string): Promise<void> {
-    await this.#request('POST', `/meetings/${meetingId}/active-session/kick-all`)
+    // Not found means that they are out already.
+    for (const result of results) if (result.status === 'rejected' && !isNotFound(result.reason)) throw result.reason
   }
 
   async startBackup(meetingId: string, sessionId: string, takeId: string): Promise<string> {
@@ -91,9 +90,12 @@ export class Realtime {
     await this.#request('PUT', `/recordings/${id}`, { action: 'stop' })
   }
 
-  async isRunning(id: string): Promise<boolean> {
+  /** After its end, a backup's file still has to be uploaded. */
+  async backupState(id: string): Promise<'running' | 'uploading' | 'over'> {
     const recording = await this.#find<{ status: string }>(`/recordings/${id}`)
-    return recording !== null && ['INVOKED', 'RECORDING', 'PAUSED'].includes(recording.status)
+    if (recording === null) return 'over'
+    if (recording.status === 'UPLOADING') return 'uploading'
+    return ['INVOKED', 'RECORDING', 'PAUSED'].includes(recording.status) ? 'running' : 'over'
   }
 
   /** Null only when RealtimeKit says that there is no such thing. */
@@ -101,7 +103,7 @@ export class Realtime {
     try {
       return await this.#request<T>('GET', path)
     } catch (error) {
-      if (error instanceof RequestError && error.status === 404) return null
+      if (isNotFound(error)) return null
       throw error
     }
   }

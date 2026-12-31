@@ -347,7 +347,7 @@ export class Session extends DurableObject<Env> {
     this.#sql.exec('UPDATE session SET deleted = 1')
     for (const socket of this.#sockets()) this.#dismiss(socket, CLOSED.deleted)
     this.#room.sync(this.#sessionRow().id, true)
-    this.#room.empty()
+    this.#room.putOut()
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.
     await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
     await this.#enqueue(() => this.#sweep())
@@ -360,7 +360,7 @@ export class Session extends DurableObject<Env> {
       if (session.status !== 410) return
       let again = this.#room.isLoose
       try {
-        await this.#room.sync(this.#sessionRow().id, true)
+        await this.#room.tidy(this.#sessionRow().id)
         again = (await this.#enqueue(() => this.#sweep())) || again
       } catch (error) {
         // Cloudflare gives up on an alarm that keeps failing, so a new one is set instead.
@@ -371,7 +371,7 @@ export class Session extends DurableObject<Env> {
       if (again) await this.#alarmWithin(SECOND_SWEEP_MS)
       return
     }
-    if (this.#room.isLoose) await this.#room.sync(session.sessionId, true)
+    if (this.#room.isLoose) await this.#room.tidy(session.sessionId)
     for (const { id } of this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE handled < changes').toArray()) {
       await this.#updateManifest(id)
     }
@@ -463,7 +463,7 @@ export class Session extends DurableObject<Env> {
       case 'end': {
         if (command === 'end') {
           this.#sql.exec('UPDATE session SET ended = 1')
-          this.#room.empty()
+          this.#room.putOut()
         }
         const running = this.#runningTake()
         if (running) await this.stopTake(running.id)

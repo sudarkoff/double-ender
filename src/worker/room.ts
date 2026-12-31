@@ -12,7 +12,9 @@ const APART_MS = 1500
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meeting (id TEXT PRIMARY KEY);
-  CREATE TABLE IF NOT EXISTS call_people (participant_id TEXT PRIMARY KEY, person_id TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS call_people (
+    person_id TEXT PRIMARY KEY, participant_id TEXT NOT NULL, expires_at_ms INTEGER NOT NULL, is_out INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS backups (
     take_id TEXT PRIMARY KEY, recording_id TEXT, status TEXT NOT NULL, checked_at_ms INTEGER NOT NULL
   );
@@ -54,23 +56,22 @@ export class Room {
       this.#meeting = undefined
       throw error
     })
-    const { id, token } = await realtime.addPerson(meetingId, person, Date.now() + TOKEN_MS)
-    this.#o.sql.exec('INSERT OR REPLACE INTO call_people VALUES (?, ?)', person.id, id)
+    // Otherwise an old token would work again, and the removal would hit the new visit.
+    await this.#removeOut(person.id)
+    const expiresAtMs = Date.now() + TOKEN_MS
+    const { id, token } = await realtime.addPerson(meetingId, person, expiresAtMs)
+    this.#o.sql.exec('INSERT OR REPLACE INTO call_people VALUES (?, ?, ?, 0)', id, person.id, expiresAtMs)
     const waitMs = Math.max(this.#nextEntryMs - Date.now(), 0)
     this.#nextEntryMs = Date.now() + waitMs + APART_MS
     await scheduler.wait(waitMs)
     return token
   }
 
-  putOut(participantId: string): void {
-    const meetingId = this.#meetingId()
-    const row = this.#o.sql.exec<{ person_id: string }>('SELECT person_id FROM call_people WHERE participant_id = ?', participantId).toArray()[0]
-    if (meetingId && row) this.#background((realtime) => realtime.removePerson(meetingId, row.person_id))
-  }
-
-  empty(): void {
-    const meetingId = this.#meetingId()
-    if (meetingId) this.#background((realtime) => realtime.empty(meetingId))
+  /** Makes someone's token useless, or everyone's. It is tried until it worked. */
+  putOut(participantId?: string): void {
+    this.#o.sql.exec(SCHEMA)
+    this.#o.sql.exec('UPDATE call_people SET is_out = 1 WHERE participant_id = coalesce(?, participant_id)', participantId ?? null)
+    this.#o.waitUntil(this.#removeOut().catch(console.error))
   }
 
   /** How the backup of the running take is doing. */
@@ -93,16 +94,14 @@ export class Room {
     await this.#queue
   }
 
-  /** Whether a backup may still be running after its take. None outlives its own time limit. */
+  /** Whether someone still has to be put out, or a backup of an earlier take may not be over. */
   get isLoose(): boolean {
-    if (!this.#realtime()?.canBackUp) return false
-    const takeId = this.#o.runningTake()
-    this.#o.sql.exec(SCHEMA)
-    const loose = this.#o.sql.exec(
-      "SELECT 1 FROM backups JOIN takes ON takes.id = take_id WHERE backups.status != 'stopped' AND take_id != ? AND record_pressed_at_ms > ?",
-      takeId ?? '', Date.now() - MAX_BACKUP_S * 1000 - 3600_000,
-    )
-    return loose.toArray().length > 0
+    return this.#realtime() !== null && (this.#peopleOut().length > 0 || this.#hasLooseBackup())
+  }
+
+  /** Tries again what is still open. */
+  async tidy(sessionId: string): Promise<void> {
+    await Promise.all([this.#removeOut().catch(console.error), this.sync(sessionId, true)])
   }
 
   /** Deletes the backups' files, and says whether there were any. */
@@ -123,25 +122,24 @@ export class Room {
       this.#save({ ...row, checked_at_ms: Date.now() })
       try {
         const id = row.recording_id ?? (meetingId && (await realtime.activeBackup(meetingId)))
-        if (id) await realtime.stopBackup(id).catch(async (error) => {
-          // One that has ended by itself can't be stopped, and needn't be.
-          if (await realtime.isRunning(id)) throw error
-        })
-        this.#save({ ...row, status: 'stopped' })
+        // One that has ended by itself can't be stopped, and needn't be.
+        if (id) await realtime.stopBackup(id).catch(console.error)
+        const isOver = !id || (await realtime.backupState(id)) === 'over'
+        this.#save({ ...row, recording_id: id || null, status: isOver ? 'stopped' : row.status, checked_at_ms: Date.now() })
       } catch (error) {
         // The next check tries again.
         console.error(error)
       }
     }
-    if (this.isLoose) this.#o.onLoose()
+    if (this.#hasLooseBackup()) this.#o.onLoose()
     if (!takeId) return
     const row = this.#rows().find((r) => r.take_id === takeId)
     this.#save({ take_id: takeId, recording_id: row?.recording_id ?? null, status: row?.status ?? 'starting', checked_at_ms: Date.now() })
     try {
       if (row?.status === 'on' && row.recording_id) {
         // When there is no answer, nothing is known to have changed.
-        const isRunning = await realtime.isRunning(row.recording_id).catch((error) => (console.error(error), true))
-        if (isRunning) return
+        const state = await realtime.backupState(row.recording_id).catch((error) => (console.error(error), 'running'))
+        if (state === 'running') return
       }
       if (!meetingId) throw new Error('Nobody has joined the call')
       let id: string | null
@@ -164,9 +162,36 @@ export class Room {
     return Realtime.from(this.#o.env())
   }
 
-  #background(work: (realtime: Realtime) => Promise<void>): void {
-    const realtime = this.#realtime()
-    if (realtime) this.#o.waitUntil(work(realtime).catch(console.error))
+  #hasLooseBackup(): boolean {
+    this.#o.sql.exec(SCHEMA)
+    // None outlives its own time limit.
+    const loose = this.#o.sql.exec(
+      "SELECT 1 FROM backups JOIN takes ON takes.id = take_id WHERE backups.status != 'stopped' AND take_id != ? AND record_pressed_at_ms > ?",
+      this.#o.runningTake() ?? '', Date.now() - MAX_BACKUP_S * 1000 - 3600_000,
+    )
+    return this.#realtime()?.canBackUp === true && loose.toArray().length > 0
+  }
+
+  /** The people whose tokens have to be made useless. */
+  #peopleOut(participantId?: string): string[] {
+    this.#o.sql.exec(SCHEMA)
+    return this.#o.sql.exec<{ id: string }>(
+      'SELECT person_id AS id FROM call_people WHERE is_out = 1 AND expires_at_ms > ? AND participant_id = coalesce(?, participant_id)',
+      Date.now(), participantId ?? null,
+    ).toArray().map(({ id }) => id)
+  }
+
+  async #removeOut(participantId?: string): Promise<void> {
+    const [realtime, meetingId, people] = [this.#realtime(), this.#meetingId(), this.#peopleOut(participantId)]
+    if (!realtime || !meetingId || people.length === 0) return
+    const results = await Promise.allSettled(people.map(async (id) => {
+      await realtime.removePerson(meetingId, id)
+      this.#o.sql.exec('DELETE FROM call_people WHERE person_id = ?', id)
+    }))
+    const failed = results.find((r) => r.status === 'rejected')
+    if (!failed) return
+    this.#o.onLoose()
+    throw failed.reason
   }
 
   async #findMeeting(realtime: Realtime, title: string): Promise<string> {

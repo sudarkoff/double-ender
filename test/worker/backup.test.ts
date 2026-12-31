@@ -203,3 +203,20 @@ test('after a delete, a failed Stop is sent again, and a file that comes late is
   await runDurableObjectAlarm(session)
   expect(await runDurableObjectAlarm(session)).toBe(false)
 })
+
+test('a deleted session waits for a backup that is still being uploaded', async () => {
+  const { sessionId, me, session } = await inCall()
+  me.send({ type: 'start' })
+  await expect.poll(backupOf(me)).toBe('on')
+  api.answer = (c) => {
+    if (c.method !== 'PUT') return undefined
+    api.recordings.set('recording-1', 'UPLOADING')
+    return Response.json({ data: {} })
+  }
+  await json(host(`/${sessionId}`, 'DELETE'))
+  for (let i = 0; i < 3; i++) await expect.poll(() => runDurableObjectAlarm(session)).toBe(true)
+  await env.BACKUPS.put(`call/${sessionId}/late.mp4`, 'late')
+  api.recordings.set('recording-1', 'UPLOADED')
+  await expect.poll(() => runDurableObjectAlarm(session)).toBe(true)
+  expect((await env.BACKUPS.list({ prefix: `call/${sessionId}/` })).objects).toEqual([])
+})

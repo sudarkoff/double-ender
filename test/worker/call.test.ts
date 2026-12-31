@@ -1,4 +1,4 @@
-import { runInDurableObject } from 'cloudflare:test'
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { call, connect, host, json, newSession, status } from './client.ts'
 import { fakeRealtime } from './realtime.ts'
@@ -6,6 +6,9 @@ import { fakeRealtime } from './realtime.ts'
 let api: ReturnType<typeof fakeRealtime>
 beforeEach(() => void (api = fakeRealtime()))
 afterEach(() => void vi.unstubAllGlobals())
+
+/** Whose tokens were made useless. */
+const removed = () => api.to('DELETE', /participants/).map((c) => c.path.split('/person-')[1]!)
 
 const join = (who: { sessionId: string; secret: string }) => call(`/api/s/${who.sessionId}/call`, who.secret, { method: 'POST' })
 
@@ -92,7 +95,7 @@ test.each(['end', 'delete'])('empties the call on %s, even if RealtimeKit fails'
     socket.send({ type: 'end' })
     expect((await socket.state()).ended).toBe(true)
   } else await json(host(`/${sessionId}`, 'DELETE'))
-  await expect.poll(() => api.to('POST', /active-session\/kick-all$/)).toHaveLength(1)
+  await expect.poll(removed).toHaveLength(1)
 })
 
 test('someone who is put out while their token is made does not get it', async () => {
@@ -105,4 +108,42 @@ test('someone who is put out while their token is made does not get it', async (
   resolve()
   expect((await joining).status).toBe(403)
   await expect.poll(() => api.to('DELETE', new RegExp(`/participants/person-${guest.participantId}$`))).toHaveLength(1)
+})
+
+test('putting someone out is tried until it worked, and only then can they be let in again', async () => {
+  const { sessionId, guest, session } = await newSession()
+  await json(join(guest))
+  const down = (c: { path: string }) => (/kick|person-/.test(c.path) ? new Response('No', { status: 500 }) : undefined)
+  api.answer = down
+  await json(host(`/${sessionId}/invites/${guest.participantId}`, 'DELETE'))
+  await expect.poll(removed).toHaveLength(1)
+  await expect.poll(() => runDurableObjectAlarm(session)).toBe(true)
+  expect(removed()).toHaveLength(2)
+  // The alarm set another one. Not there any more counts as out.
+  api.answer = (c) => (/kick|person-/.test(c.path) ? new Response('Not found', { status: 404 }) : undefined)
+  await expect.poll(() => runDurableObjectAlarm(session)).toBe(true)
+  expect(removed()).toHaveLength(3)
+  expect(await runDurableObjectAlarm(session)).toBe(false)
+})
+
+test('the tokens of a deleted session stop working', async () => {
+  const { sessionId, host: me, guest } = await newSession()
+  await Promise.all([json(join(me)), json(join(guest))])
+  await json(host(`/${sessionId}`, 'DELETE'))
+  await expect.poll(() => removed().sort()).toEqual([me.participantId, guest.participantId].sort())
+})
+
+test('someone whose removal is still due is not let back in with the old token', async () => {
+  const { host: me } = await newSession()
+  await json(join(me))
+  const socket = await connect(me)
+  api.answer = (c) => (/kick|person-/.test(c.path) ? new Response('No', { status: 500 }) : undefined)
+  socket.send({ type: 'end' })
+  await expect.poll(removed).toHaveLength(1)
+  socket.send({ type: 'reopen' })
+  await expect.poll(async () => (await socket.state()).ended).toBe(false)
+  expect(await status(join(me))).toBe(502)
+  api.answer = undefined
+  expect(await status(join(me))).toBe(200)
+  expect(removed().length).toBeGreaterThan(2)
 })
