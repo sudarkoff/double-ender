@@ -47,7 +47,7 @@ export interface Sound {
   peaks: [left: number, right: number]
   /** The microphone has two channels. */
   isPair: boolean
-  /** Both sides carried the same sound when it was last loud enough to tell. */
+  /** Both sides carry the same sound. It stays as it was while it is too quiet to tell. */
   isSame: boolean
 }
 
@@ -66,6 +66,8 @@ export function watchLevel(stream: MediaStream, onLevel: (sound: Sound) => void)
   // Safari doesn't say how many channels there are. A missing one is exactly zero.
   let isPair = stream.getAudioTracks()[0]?.getSettings().channelCount === 2
   let isSame = false
+  /** How often in a row it was the other way. Only a second of it counts, so that the note doesn't flicker. */
+  let changes = 0
   const timer = setInterval(() => {
     // Chrome keeps it paused until the person has clicked something.
     if (context.state === 'suspended') return void context.resume()
@@ -76,7 +78,9 @@ export function watchLevel(stream: MediaStream, onLevel: (sound: Sound) => void)
       return 20 * Math.log10(Math.max(...recent, 1e-6))
     }) as Sound['peaks']
     isPair ||= right.recent.at(-1)! > 0
-    isSame = areSame(left.samples, right.samples) ?? isSame
+    const now = areSame(left.samples, right.samples)
+    if (now === isSame) changes = 0
+    else if (now !== undefined && ++changes >= 10) [isSame, changes] = [now, 0]
     onLevel({ peaks, isPair, isSame })
   }, 100)
   return () => {

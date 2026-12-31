@@ -42,6 +42,7 @@ Each entry in `tracks` is one recording of one person:
 
 - `cam` is video with sound, usually MP4. `mic` is sound only, in WebM. Use `mic` for the edit, and use the sound in `cam` as a spare.
 - A person has more than one track of the same kind if their browser restarted or a device was unplugged. Place each one by its own start time.
+- Two people may share one computer, each with their own microphone. Their `mic` track then has one person on the left and the other on the right, and the participant's name usually names both. Check that the sides differ and ask me who is on which. Then split them before you do anything else: `ffmpeg -i mic.webm -filter_complex 'channelsplit=channel_layout=stereo[l][r]' -map '[l]' left.wav -map '[r]' right.wav`. If both sides are the same, the voices can't be separated, so tell me.
 - `settings.echoCancellation: true` means that the person had no headphones. Expect lower sound quality, and other voices leaking into their mic.
 
 ## Steps for each take

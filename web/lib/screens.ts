@@ -156,9 +156,9 @@ interface SetupOptions {
   call: Call
   heading: string
   button: string
-  /** Shown above everything else. */
   /** Two people may share this computer, each with their own microphone. */
   canBeTwo?: boolean
+  /** Shown above everything else. */
   top?: HTMLElement
   /** Shown under the button. */
   extra?: HTMLElement
@@ -179,13 +179,20 @@ export function setupScreen({ call, heading, button, canBeTwo, top, extra, updat
   sides[1].hidden = meters[1].element.hidden = true
   const levelText = h('span', { className: 'hint' })
   const levels = h('div', { className: 'levels' }, sides[0], meters[0].element, sides[1], meters[1].element, levelText)
-  const same = h('p', { className: 'aside' }, 'Left and right are the same sound. That’s fine for one person. If two people are on two mics, their voices can’t be separated later.')
-  same.hidden = true
+  const same = h('p', { className: 'aside', role: 'status' })
+  const SAME = 'Left and right are the same sound. That’s fine for one person. If two people are on two mics, their voices can’t be separated later.'
   const camera = h('select')
   const microphone = h('select')
   let known = call.me?.name ?? ''
   const name = h('input', { value: known, maxLength: 80 })
-  let stopLevel = () => {}
+  let stopMeters = () => {}
+  const stopLevel = () => {
+    stopMeters()
+    // What they showed was about the microphone from before.
+    for (const meter of meters) meter.set(0, 'Microphone level')
+    setText(levelText, '')
+    setText(same, '')
+  }
   let closed = false
   let isOpening = false
   let isJoining = false
@@ -210,7 +217,7 @@ export function setupScreen({ call, heading, button, canBeTwo, top, extra, updat
     stopLevel()
     setText(notice, '')
     preview.replaceChildren(selfView(stream), h('div', { className: 'who' }, 'You'))
-    stopLevel = watchLevel(stream, ({ peaks, isPair, isSame }) => {
+    stopMeters = watchLevel(stream, ({ peaks, isPair, isSame }) => {
       peaks.forEach((db, i) => {
         const label = isPair ? `${i ? 'Right' : 'Left'} microphone level` : 'Microphone level'
         meters[i]!.set(Math.max(0, Math.min(100, ((db + 60) / 60) * 100)), label)
@@ -219,7 +226,7 @@ export function setupScreen({ call, heading, button, canBeTwo, top, extra, updat
       setText(sides[0], isPair ? 'Left' : 'Your mic')
       sides[1].hidden = meters[1].element.hidden = !isPair
       setText(levelText, LEVELS[levelHint(Math.max(...peaks))])
-      same.hidden = !(canBeTwo && isPair && isSame)
+      setText(same, canBeTwo && isPair && isSame ? SAME : '')
     })
     const all = await navigator.mediaDevices.enumerateDevices()
     for (const [select, kind, track] of [
