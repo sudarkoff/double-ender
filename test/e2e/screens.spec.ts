@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { agree, button, heading, openPage, record, SECONDS, snap, startCall, test, URL } from './helpers.ts'
+import { agree, button, fetchTakes, heading, openPage, record, SECONDS, snap, startCall, test, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
 const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
@@ -54,6 +54,38 @@ test('the host removes a guest and lets them back in with a new link', async () 
   const fresh = await copied(host)
   expect(fresh).not.toContain('0'.repeat(32))
   expect((await fetch(fresh.replace('/guest/', '/guest/api/'))).status).toBe(200)
+})
+
+test('a guest who was removed by mistake comes back at once, while the old tab still sends, and nothing is lost', async () => {
+  const { host, guestBrowser, guest, sessionId } = await startCall()
+  await guest.route('**/chunks/**', (route) => route.abort())
+  await record(host, guest)
+  await host.waitForTimeout(9 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await button(host, 'Remove Sam from the call').click()
+  await host.getByRole('button', { name: 'Remove Sam', exact: true }).click()
+  await heading(guest, 'Keep this open')
+
+  await button(host, 'Copy a new link').click()
+  await expect(button(host, 'Remove Sam from the call')).toBeVisible()
+  const renewed = await host.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('link:'))!)!)
+  const again = await openPage(guestBrowser, renewed)
+  await agree(again)
+  await button(again, 'Join George').click()
+  await expect(line(host, 'Sam')).toContainText('Ready')
+  await record(host, again)
+  await host.waitForTimeout(6 * SECONDS)
+  await guest.unroute('**/chunks/**')
+  // The old tab has sent everything, and stays open.
+  await heading(guest, 'This link doesn’t work')
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  await button(host, 'End the call').click()
+  await heading(again, /All done/)
+  await heading(host, 'Everything is here')
+  const takes = await fetchTakes(sessionId, 2)
+  expect(takes.map((t) => t.manifest.status)).toEqual(['complete', 'complete'])
 })
 
 test('an upload that keeps failing for 5 minutes offers the files, and still goes on', async () => {

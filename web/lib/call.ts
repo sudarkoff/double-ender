@@ -45,6 +45,8 @@ export class Call {
   readonly #standstill = new Standstill()
   /** Tracks that the person saved while they were still being sent. */
   readonly #savedEarly = new Set<string>()
+  /** A file that was saved early lacks pieces, so it doesn't replace the upload. */
+  hasGap = false
   readonly clock = new ServerClock()
   /** Seeing and hearing the others. The recording doesn't depend on it. */
   readonly live: LiveCall
@@ -145,7 +147,9 @@ export class Call {
   /** Tracks that aren't getting through after the call. They are still being sent, but the person can save them too. */
   get failing(): (TrackRecord & { isSaved: boolean })[] {
     if (!this.#standstill.isLong) return []
-    return this.#recorder.uploader.unsent.map((t) => ({ ...t, isSaved: this.#savedEarly.has(t.trackId) }))
+    // An earlier recording may have been for someone else.
+    const mine = this.#recorder.uploader.unsent.filter((t) => t.sessionId === this.member?.sessionId)
+    return mine.map((t) => ({ ...t, isSaved: this.#savedEarly.has(t.trackId) }))
   }
 
   /** The person this page belongs to. */
@@ -158,8 +162,17 @@ export class Call {
     return this.#callDownSinceMs !== undefined && this.clock.local() - this.#callDownSinceMs >= CALL_DOWN_MS
   }
 
+  /** Also lets someone who was put out back in, with the secret from their new link. */
   connect(member: Membership): void {
     this.member = member
+    if (this.closed) {
+      this.closed = undefined
+      this.state = undefined
+      this.#rejoinFailed = false
+      this.trouble = null
+      this.#follower.comeBack()
+      this.#recorder.uploader.resume()
+    }
     const url = new URL(`/api/s/${member.sessionId}/ws`, location.href)
     url.protocol = url.protocol.replace('http', 'ws')
     this.#socket = new SessionSocket({
@@ -180,6 +193,7 @@ export class Call {
       },
       onClosed: (why) => {
         this.closed = why
+        this.joined = false
         this.live.use(null)
         void this.#follower.leave().then(async () => {
           this.#closeDevices()
@@ -234,16 +248,19 @@ export class Call {
   async save(track: TrackRecord): Promise<void> {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
     const file = await window.showSaveFilePicker({ suggestedName })
-    await saveCopy(this.#store, track.trackId, await file.createWritable())
+    const missing = await saveCopy(this.#store, track.trackId, await file.createWritable(), this.#recorder.uploader.inMemory(track.trackId))
     if (this.stuck.has(track.trackId)) this.stuck.set(track.trackId, { ...track, isSaved: true })
-    else this.#savedEarly.add(track.trackId)
+    else if (missing.length === 0) this.#savedEarly.add(track.trackId)
+    else this.hasGap = true
     this.#onChange()
   }
 
   #remember(patch: Partial<Membership>): void {
     if (!this.member) return
     this.member = { ...this.member, ...patch }
-    saveMembership(this.member)
+    // They may have come in again in another tab, and its secret is the one that works.
+    const newest = secretOf(this.member.participantId)
+    if (newest === undefined || newest === this.member.secret) saveMembership(this.member)
   }
 
   /** The call is over, so the camera light goes off once the recorder has stopped. */

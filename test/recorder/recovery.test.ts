@@ -94,6 +94,14 @@ test('saveCopy writes the chunks in order and closes the file', async () => {
   expect(file.state()).toBe('closed')
 })
 
+test('saveCopy takes pieces that the disk had no room for from memory', async () => {
+  const { store, save } = await setup()
+  await save({ ended: null }, ['a', 'b'], 0)
+  const file = sink()
+  expect(await saveCopy(store, 'tr1', file.out, new Map([[2, encode('c')], [4, encode('e')]]))).toEqual([3])
+  expect(file.written).toEqual(['a', 'b', 'c', 'e'])
+})
+
 test('saveCopy leaves out missing chunks and says which', async () => {
   const { store, save } = await setup()
   await save({ ended: 'stopped', lastSeq: 4 }, ['a', 'b', 'c', 'd'], 1)

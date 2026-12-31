@@ -98,6 +98,11 @@ export class Uploader {
     return this.#live().filter((t) => t.items.length > 0 && !this.#paused.has(t.track.sessionId)).map((t) => t.track)
   }
 
+  /** The track's chunks that exist only in memory, by number. */
+  inMemory(trackId: string): Map<number, ArrayBuffer> {
+    return new Map((this.#tracks.get(trackId)?.items ?? []).flatMap((i) => (i.bytes ? [[i.chunk.seq, i.bytes]] : [])))
+  }
+
   add(track: TrackRecord): void {
     this.#state(track)
     this.#pump(track.kind)

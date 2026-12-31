@@ -2,7 +2,7 @@ import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
 import type { Person, SessionState, Summary } from '../src/shared/protocol.ts'
 import { Call, isSupported } from './lib/call.ts'
-import { describePerson, describeSession, joinNames, minutesText } from './lib/describe.ts'
+import { describePerson, describeSession, joinNames, minutesText, mustSignIn } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText, TimeLeft } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
@@ -25,6 +25,8 @@ class HttpError extends Error {
 const stage = new Stage()
 /** Cloudflare Access no longer knows this browser. */
 let isSignedOut = false
+/** Asks at once, until a session decides when. */
+let onSignedOut = () => signInAgain()
 const signInAgain = () => stage.show('signed-out', () =>
   message('calm', 'Sign in again', 'Your sign-in has run out.', h('div', {}, action('Sign in', 'main', () => location.reload(), console.error))))
 
@@ -38,7 +40,7 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
   })
   if (response.type === 'opaqueredirect') {
     isSignedOut = true
-    signInAgain()
+    onSignedOut()
     throw new Error('Signed out')
   }
   if (!response.ok) throw new HttpError(response.status, await response.text())
@@ -138,6 +140,7 @@ async function openSession(sessionId: string): Promise<void> {
     saveMembership(member)
   }
   const call = await Call.open(() => render())
+  onSignedOut = () => render()
   const remaining = new TimeLeft()
   const me = () => call.me
   const guests = () => call.state?.people.filter((p) => p.role === 'guest') ?? []
@@ -334,7 +337,7 @@ async function openSession(sessionId: string): Promise<void> {
         setText(heading, done() ? (badge() === 'Complete' ? 'Everything is here' : badge()) : waiting.length ? `Waiting for ${names}` : 'Almost there')
         setText(text, done()
           ? state.takes.length ? `${state.takes.length === 1 ? 'The take is' : 'Every take is'} ready for your editing agent.` : 'The call is over.'
-          : waiting.some((p) => p.role === 'guest' && !p.connected)
+          : waiting.some((p) => p.role === 'guest' && !p.connected && p.link)
             ? 'Someone left before their upload was done. Send them the same link again, to open in the same browser.'
             : 'The uploads are still going. Keep this page open until your own is done.')
         const total = state.people.reduce((sum, p) => sum + p.chunks - p.stored, 0)
@@ -360,7 +363,7 @@ async function openSession(sessionId: string): Promise<void> {
     play()
     if (call.closed === 'deleted') return stage.show('deleted', () => message('calm', 'This session was deleted', 'Its files are gone.', h('a', { href: '/host' }, 'All sessions')))
     if (call.takeId) return stage.show(`recording ${call.takeId} ${call.media?.id}`, recording)
-    if (isSignedOut) return signInAgain()
+    if (mustSignIn({ isSignedOut, takeId: call.takeId, pending: call.pending, state })) return signInAgain()
     if (call.closed) return stage.show('elsewhere', () => message('calm', 'You opened this in another window', 'This one has stopped, and the other one goes on.', h('div', {}, action('Use this one instead', 'main', () => location.reload(), console.error))))
     if (!state || call.rejoining) return stage.show('connecting', () => message('calm', 'Connecting', 'If this takes long, check your internet connection.'))
     if (state.ended) return stage.show(`after ${done()}`, after)

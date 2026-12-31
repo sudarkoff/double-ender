@@ -199,11 +199,12 @@ export function saveCopies(call: Call, sendTo: string) {
     element,
     update() {
       const [stuck, failing] = [[...call.stuck.values()], call.failing.filter((t) => !call.stuck.has(t.trackId))]
-      render(`${key(stuck)} ${key(failing)}`, () => [
+      render(`${key(stuck)} ${key(failing)} ${call.hasGap}`, () => [
         ...(failing.length ? [
           h('p', { className: 'lead' }, `The upload isn’t getting through. We’ll keep trying. If you can’t wait, save these files and send them to ${sendTo}.`),
           buttons(failing),
-        ] : []),
+          call.hasGap && h('p', {}, 'A file you saved isn’t complete. Keep this page open too.'),
+        ].filter((e) => e !== false) : []),
         ...(stuck.length ? [h('p', {}, `Part of the recording couldn’t be uploaded. Save a copy of each file and send it to ${sendTo}.`), buttons(stuck)] : []),
       ])
     },

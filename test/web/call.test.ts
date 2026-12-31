@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Store } from '../../src/recorder/store.ts'
 import { Uploader } from '../../src/recorder/uploader.ts'
 import type { SessionState } from '../../src/shared/protocol.ts'
@@ -316,41 +316,125 @@ test('a deleted session is forgotten for everyone who shares this browser, even 
   expect(await onDisk()).toEqual(['other'])
 })
 
-test('after 5 minutes without progress, what is left can be saved while it goes on trying', async () => {
-  vi.stubGlobal('fetch', () => new Promise(() => {}))
-  vi.useFakeTimers({ toFake: ['setInterval'] })
-  const call = await inCall()
+describe('after 5 minutes without progress', () => {
   let now = 0
-  Object.assign(call.clock, { local: () => now })
   const seconds = (count: number) => {
     for (let i = 0; i < count; i++) {
       now += 1000
       vi.advanceTimersByTime(1000)
     }
   }
-  try {
+  const files: string[] = []
+  beforeEach(() => {
+    now = 0
+    files.length = 0
+    vi.useFakeTimers({ toFake: ['setInterval'] })
+    vi.stubGlobal('fetch', () => new Promise(() => {}))
+    vi.stubGlobal('window', { showSaveFilePicker: async () => {
+      let text = ''
+      return { createWritable: async () => new WritableStream<Uint8Array>({ write: (b) => void (text += new TextDecoder().decode(b)), close: () => void files.push(text) }) }
+    } })
+  })
+  afterEach(() => void vi.useRealTimers())
+
+  /** A take of two chunks each, none of which can be sent. */
+  async function stalled() {
+    const call = await inCall()
+    Object.assign(call.clock, { local: () => now })
     state(take('t1'))
     await expect.poll(() => call.takeId).toBe('t1')
     for (const r of recorders) r.begin()
-    for (const r of recorders) r.data('x')
+    for (const r of recorders) r.data('one ')
     await expect.poll(() => call.pending).toBe(2)
+    return call
+  }
+  const kinds = (call: Call) => call.failing.map((t) => `${t.kind} ${t.isSaved}`).sort()
+
+  test('what is left can be saved, while it goes on trying', async () => {
+    const call = await stalled()
     seconds(400)
     // During a take nothing is said about it. The host sees how far it got.
-    expect(call.failing).toEqual([])
+    expect(kinds(call)).toEqual([])
     state({ ended: true })
     await expect.poll(() => call.takeId).toBe(null)
     seconds(299)
-    expect(call.failing).toEqual([])
+    expect(kinds(call)).toEqual([])
     seconds(2)
-    expect(call.failing.map((t) => [t.kind, t.isSaved]).sort()).toEqual([['cam', false], ['mic', false]])
-    const bytes: number[] = []
-    vi.stubGlobal('window', { showSaveFilePicker: async () => ({ createWritable: async () => new WritableStream<Uint8Array>({ write: (b) => void bytes.push(...b) }) }) })
+    expect(kinds(call)).toEqual(['cam false', 'mic false'])
     await call.save(call.failing.find((t) => t.kind === 'mic')!)
-    expect(bytes.length).toBeGreaterThan(0)
-    expect(call.failing.find((t) => t.kind === 'mic')!.isSaved).toBe(true)
+    expect(files).toEqual(['one '])
+    expect(kinds(call)).toEqual(['cam false', 'mic true'])
     // It is still on its way, so it doesn't count as refused.
     expect(call.stuck.size).toBe(0)
-  } finally {
-    vi.useRealTimers()
-  }
+  })
+
+  test('that goes for a guest who was removed, too', async () => {
+    const call = await stalled()
+    socket.dispatchEvent(Object.assign(new Event('close'), { code: 4003 }))
+    await expect.poll(() => call.takeId).toBe(null)
+    expect(call.joined).toBe(false)
+    seconds(302)
+    expect(kinds(call)).toEqual(['cam false', 'mic false'])
+  })
+
+  test('a file has what the disk had no room for, and one with gaps does not count as saved', async () => {
+    const call = await stalled()
+    const put = vi.spyOn(Store.prototype, 'putChunk').mockRejectedValue(new DOMException('full', 'QuotaExceededError'))
+    for (const r of recorders) r.data('two ')
+    await expect.poll(() => call.pending).toBe(4)
+    put.mockRestore()
+    state({ ended: true })
+    await expect.poll(() => call.takeId).toBe(null)
+    seconds(302)
+    const mic = call.failing.find((t) => t.kind === 'mic')!
+    await call.save(mic)
+    expect(files).toEqual(['one two '])
+    expect(call.hasGap).toBe(false)
+    const cam = call.failing.find((t) => t.kind === 'cam')!
+    const read = vi.spyOn(Store.prototype, 'bytes').mockResolvedValue(undefined)
+    await call.save(cam)
+    read.mockRestore()
+    expect(call.hasGap).toBe(true)
+    expect(kinds(call)).toEqual(['cam false', 'mic true'])
+  })
+
+  test('nobody is asked to send this host what they recorded for another', async () => {
+    const store = await Store.open()
+    const old = track({ trackId: 'old', sessionId: 'other', participantId: 'q', ended: 'stopped', lastSeq: 0 })
+    await store.putTrack(old)
+    await store.putChunk({ trackId: 'old', seq: 0, startMs: 0, endMs: 1, size: 1, sha256: 'x', sent: false }, new ArrayBuffer(1), old)
+    saved.set('member:q', JSON.stringify({ participantId: 'q', secret: 'y' }))
+    const call = await connected()
+    Object.assign(call.clock, { local: () => now })
+    state({ ended: true })
+    seconds(302)
+    expect(call.pending).toBeGreaterThan(0)
+    expect(kinds(call)).toEqual([])
+  })
+})
+
+test('someone who was removed can come back on the same page with a new link', async () => {
+  const call = await inCall()
+  state(take('t1'))
+  await expect.poll(() => call.takeId).toBe('t1')
+  socket.dispatchEvent(Object.assign(new Event('close'), { code: 4003 }))
+  await expect.poll(lights).toEqual([['ended', 'ended']])
+  saved.set('member:p', JSON.stringify({ ...member, secret: 'new' }))
+  call.connect({ ...member, secret: 'new' })
+  expect(call).toMatchObject({ closed: undefined, state: undefined, joined: false })
+  socket.dispatchEvent(new Event('open'))
+  receive({ type: 'pong', sentAt: 0, serverMs: 0 })
+  state()
+  await call.openDevices({ headphones: true })
+  call.join({ headphones: true })
+  state(take('t2'))
+  await expect.poll(() => call.takeId).toBe('t2')
+})
+
+test('a page that was put out leaves the secret of a newer one alone', async () => {
+  const call = await inCall()
+  const newer = JSON.stringify({ ...member, secret: 'new' })
+  saved.set('member:p', newer)
+  call.backToSetup()
+  expect(saved.get('member:p')).toBe(newer)
 })

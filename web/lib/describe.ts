@@ -69,12 +69,22 @@ export interface GuestView {
   /** Undefined until the first answer from the server. */
   me: Pick<Person, 'chunks' | 'done'> | undefined
   closed: 'taken-over' | 'deleted' | 'refused' | undefined
+  /** Whether this page's link still lets people in. It is looked up once they were put out, and `ended` is then what it said. */
+  link: 'works' | 'dead' | undefined
 }
 
 export function guestScreen(v: GuestView): GuestScreen {
   if (v.closed === 'deleted') return 'deleted'
   if (v.recording) return 'recording'
-  if (v.closed === 'refused') return v.pending > 0 ? 'uploading' : 'bad-link'
+  if (v.closed === 'refused') {
+    // They agree again, and what is left goes on in the meantime.
+    if (v.link === 'works' && !v.ended) return 'consent'
+    if (v.pending > 0) return 'uploading'
+    if (v.unsaved > 0) return 'save'
+    if (v.saved > 0) return 'done'
+    if (!v.link) return 'connecting'
+    return v.link === 'works' ? 'over' : 'bad-link'
+  }
   if (v.closed === 'taken-over') return 'elsewhere'
   if (!v.member) return v.ended ? 'over' : 'consent'
   if (!v.me) return 'connecting'
@@ -87,4 +97,9 @@ export function guestScreen(v: GuestView): GuestScreen {
   }
   if (v.joined) return 'waiting'
   return v.wasOver ? 'again' : 'setup'
+}
+
+/** Whether to ask the host to sign in again now. It must not hide a take that is running, or uploads that need the page. */
+export function mustSignIn(v: { isSignedOut: boolean; takeId: string | null; pending: number; state: Pick<SessionState, 'take' | 'ended'> | undefined }): boolean {
+  return v.isSignedOut && !v.takeId && !v.state?.take && !(v.state?.ended && v.pending > 0)
 }
