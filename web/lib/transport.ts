@@ -2,7 +2,7 @@ import type { TrackRecord, Transport, UploadResult } from '../../src/recorder/in
 
 const RESULTS: Record<number, UploadResult> = { 200: 'sent', 401: 'auth', 403: 'auth', 409: 'conflict', 410: 'gone' }
 /** Asking again gives the same answer. */
-const PERMANENT = [400, 404, 411, 413]
+const PERMANENT = [400, 404, 411, 413, 423]
 
 interface Options {
   base: string

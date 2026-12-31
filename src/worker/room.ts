@@ -105,6 +105,13 @@ export class Room {
     await Promise.all([this.#removeOut().catch(console.error), this.sync(sessionId, true)])
   }
 
+  /** Forgets who was in the call. Only once nothing is loose any more. */
+  clear(): void {
+    this.#o.sql.exec(SCHEMA)
+    for (const table of ['meeting', 'call_people', 'backups']) this.#o.sql.exec(`DELETE FROM ${table}`)
+    this.#meeting = undefined
+  }
+
   /** Deletes the backups' files, and says whether there were any. */
   async sweep(sessionId: string): Promise<boolean> {
     const { BACKUPS } = this.#o.env()

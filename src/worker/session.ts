@@ -10,13 +10,23 @@ import { buildManifest, hasContent, manifestKey, missingSeqs, type Participant, 
 export interface Caller {
   secret: string
 }
-export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 502 | 503 }
+export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 423 | 502 | 503 }
 export type Answer<T = object> = ({ ok: true } & T) | Refusal
 
 /** Changes that come after the manifest are gathered for this long. A failed write is tried again after it too. */
 const REWRITE_MS = 10_000
+const MAX_REWRITE_MS = 5 * 60_000
 const SECOND_SWEEP_MS = 10 * 60_000
 const LOOSE_MS = 60_000
+const HOUR_MS = 3600_000
+/** A session ends by itself this long after its last take, or after it was opened again. */
+const OPEN_MS = 12 * HOUR_MS
+/** Nobody records this long. The host's computer must have gone away during the take. */
+const MAX_TAKE_MS = 24 * HOUR_MS
+/** For so long after the end browsers may still send what is missing. */
+const LATE_MS = 14 * 24 * HOUR_MS
+/** Then the session clears itself. The buckets delete their files after the same time. */
+const KEEP_MS = 90 * 24 * HOUR_MS
 /** A day of recording. Together with the number of tracks it bounds the work that wrong numbers can cause. */
 const MAX_SEQ = 21_600
 /** Each reload during a take adds two. */
@@ -27,7 +37,7 @@ const CHUNK_SECONDS = 4
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS session (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0,
-    deleted INTEGER NOT NULL DEFAULT 0
+    deleted INTEGER NOT NULL DEFAULT 0, ended_at_ms INTEGER, active_at_ms INTEGER
   );
   CREATE TABLE IF NOT EXISTS participants (
     id TEXT PRIMARY KEY, role TEXT NOT NULL, name TEXT NOT NULL, invite_hash TEXT UNIQUE,
@@ -83,7 +93,7 @@ type TrackRow = {
   stored_to_ms: number | null
 }
 type PersonRow = { id: string; role: Person['role']; name: string; headphones: number; joined: number }
-type SessionRow = { id: string; title: string; created_at_ms: number; ended: number; deleted: number }
+type SessionRow = { id: string; title: string; created_at_ms: number; ended: number; deleted: number; ended_at_ms: number | null; /** When it was last opened again. */ active_at_ms: number | null }
 
 /** What a socket remembers while the object sleeps. */
 interface Attachment {
@@ -132,6 +142,20 @@ export class Session extends DurableObject<Env> {
     onBackup: () => this.#broadcast('host'),
     onLoose: () => this.ctx.waitUntil(this.#alarmWithin(LOOSE_MS)),
   })
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    this.#upgrade()
+  }
+
+  /** Sessions made before there were time limits lack the columns for them. */
+  #upgrade(): void {
+    const columns = this.#sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('session')").toArray().map((c) => c.name)
+    if (columns.length === 0 || columns.includes('ended_at_ms')) return
+    this.#sql.exec('ALTER TABLE session ADD COLUMN ended_at_ms INTEGER')
+    this.#sql.exec('ALTER TABLE session ADD COLUMN active_at_ms INTEGER')
+    this.#sql.exec('UPDATE session SET ended_at_ms = coalesce((SELECT max(stopped_at_ms) FROM takes), created_at_ms) WHERE ended = 1')
+  }
 
   async create(sessionId: string, title: string, hostName: string): Promise<void> {
     this.#sql.exec(SCHEMA)
@@ -236,6 +260,7 @@ export class Session extends DurableObject<Env> {
     for (const id of people) this.#sql.exec('INSERT INTO take_people VALUES (?, ?)', takeId, id)
     this.#broadcast()
     this.#room.sync(session.sessionId, true)
+    await this.#armDeadline()
     return { ok: true, takeId }
   }
 
@@ -248,6 +273,7 @@ export class Session extends DurableObject<Env> {
     this.#broadcast()
     this.#room.sync(session.sessionId, true)
     await this.#updateManifest(takeId)
+    await this.#armDeadline()
     return OK
   }
 
@@ -269,6 +295,7 @@ export class Session extends DurableObject<Env> {
   async registerTrack(caller: Caller, t: TrackRecord): Promise<Answer> {
     const who = await this.#authorize(caller)
     if (!who.ok) return who
+    if (this.#isTooLate()) return refuse(423)
     if (!this.#takeRow(t.takeId)) return refuse(404)
     const existing = this.#trackRow(t.trackId)
     if (existing && existing.participant_id !== who.participantId) return refuse(403)
@@ -369,17 +396,72 @@ export class Session extends DurableObject<Env> {
       }
       // A backup's file can come some time after its end.
       if (again) await this.#alarmWithin(SECOND_SWEEP_MS)
+      else this.#clear()
       return
     }
-    if (this.#room.isLoose) await this.#room.tidy(session.sessionId)
-    for (const { id } of this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE handled < changes').toArray()) {
-      await this.#updateManifest(id)
+    try {
+      const deadline = this.#deadline()
+      if (deadline !== null && deadline <= Date.now()) {
+        if (this.#sessionRow().ended) {
+          await this.remove()
+          return await this.env.LIBRARY.getByName('all').remove(session.sessionId)
+        }
+        await this.#end()
+      }
+      if (this.#room.isLoose) await this.#room.tidy(session.sessionId)
+      for (const { id } of this.#sql.exec<{ id: string }>('SELECT id FROM takes WHERE handled < changes').toArray()) {
+        await this.#updateManifest(id)
+      }
+    } finally {
+      await this.#armDeadline()
     }
+  }
+
+  /** When the session next changes by itself: it ends, or, once it has ended, clears itself. */
+  #deadline(): number | null {
+    const { deleted, ended, ended_at_ms, active_at_ms, created_at_ms } = this.#sessionRow()
+    if (deleted) return null
+    if (ended) return (ended_at_ms ?? created_at_ms) + KEEP_MS
+    const running = this.#runningTake()
+    if (running) return running.record_pressed_at_ms + MAX_TAKE_MS
+    const { last } = this.#sql.exec<{ last: number | null }>('SELECT max(stopped_at_ms) AS last FROM takes').one()
+    // Links can be sent weeks ahead, so before the first take nothing ends.
+    return last === null ? null : Math.max(last, active_at_ms ?? 0) + OPEN_MS
+  }
+
+  async #armDeadline(): Promise<void> {
+    const deadline = this.#deadline()
+    if (deadline !== null) await this.#alarmWithin(deadline - Date.now())
+  }
+
+  #isTooLate(): boolean {
+    const { ended, ended_at_ms } = this.#sessionRow()
+    return ended === 1 && ended_at_ms !== null && Date.now() > ended_at_ms + LATE_MS
+  }
+
+  async #end(): Promise<void> {
+    this.#sql.exec('UPDATE session SET ended = 1, ended_at_ms = coalesce(ended_at_ms, ?)', Date.now())
+    this.#room.putOut()
+    const running = this.#runningTake()
+    if (running) await this.stopTake(running.id)
+    else {
+      this.#broadcast()
+      await this.#armDeadline()
+    }
+  }
+
+  /** Forgets everyone and everything. What stays tells browsers that the session was deleted. */
+  #clear(): void {
+    for (const table of ['participants', 'secrets', 'pages', 'takes', 'take_people', 'tracks', 'chunks']) this.#sql.exec(`DELETE FROM ${table}`)
+    this.#sql.exec("UPDATE session SET title = ''")
+    this.#room.clear()
   }
 
   async summary(): Promise<Answer<Summary>> {
     const session = this.#session()
     if (!session.ok) return session
+    // One that was made before there were time limits has no alarm yet.
+    await this.#armDeadline()
     const { sessionId, title, ended, takes, people } = this.#state('')
     const sum = (count: (p: Person) => number) => people.reduce((total, p) => total + count(p), 0)
     const createdAtMs = this.#sessionRow().created_at_ms
@@ -459,20 +541,19 @@ export class Session extends DurableObject<Env> {
         const people = this.#sockets().map(attachment).filter((a) => a.ready).map((a) => a.participantId)
         return (await this.startTake(people)).ok
       }
-      case 'stop':
-      case 'end': {
-        if (command === 'end') {
-          this.#sql.exec('UPDATE session SET ended = 1')
-          this.#room.putOut()
-        }
+      case 'end':
+        await this.#end()
+        return true
+      case 'stop': {
         const running = this.#runningTake()
         if (running) await this.stopTake(running.id)
         else this.#broadcast()
         return true
       }
       case 'reopen':
-        this.#sql.exec('UPDATE session SET ended = 0')
+        this.#sql.exec('UPDATE session SET ended = 0, ended_at_ms = NULL, active_at_ms = ?', Date.now())
         this.#broadcast()
+        await this.#armDeadline()
         return true
     }
   }
@@ -607,6 +688,7 @@ export class Session extends DurableObject<Env> {
   async #ownTrack(caller: Caller, trackId: string): Promise<Answer<{ sessionId: string; row: TrackRow }>> {
     const who = await this.#authorize(caller)
     if (!who.ok) return who
+    if (this.#isTooLate()) return refuse(423)
     const row = this.#trackRow(trackId)
     if (!row) return refuse(404)
     return row.participant_id === who.participantId ? { ok: true, sessionId: who.sessionId, row } : refuse(403)
@@ -639,7 +721,7 @@ export class Session extends DurableObject<Env> {
       await this.#enqueue(() => this.#writeManifest(session.sessionId, takeId))
     } catch (error) {
       console.error(error)
-      await this.#rewriteLater()
+      await this.#alarmWithin(REWRITE_MS)
     }
   }
 
@@ -650,11 +732,9 @@ export class Session extends DurableObject<Env> {
   /** For changes that matter only to a take that already has a manifest. */
   async #changedLate(takeId: string): Promise<void> {
     this.#changed(takeId)
-    if ((this.#takeRow(takeId)?.revision ?? 0) > 0) await this.#rewriteLater()
-  }
-
-  async #rewriteLater(): Promise<void> {
-    await this.#alarmWithin(REWRITE_MS)
+    const revision = this.#takeRow(takeId)?.revision ?? 0
+    // An upload can go on for hours, and each manifest lists every piece. The last one comes at once.
+    if (revision > 0) await this.#alarmWithin(Math.min(REWRITE_MS * 2 ** (revision - 1), MAX_REWRITE_MS))
   }
 
   async #writeManifest(sessionId: string, takeId: string): Promise<void> {

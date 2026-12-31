@@ -38,6 +38,7 @@ const REASONS = {
   409: 'Conflict',
   410: 'This session was deleted',
   413: 'Too much',
+  423: 'It is too late to upload to this session',
   502: 'The live call can’t be reached',
   503: 'The live call isn’t set up',
 }
