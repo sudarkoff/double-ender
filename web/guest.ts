@@ -181,7 +181,11 @@ async function start(): Promise<void> {
       me: call.rejoining ? undefined : call.me,
       closed: call.closed,
     })
-    if (name === 'bad-link' && member) forgetMembership(member)
+    if (name === 'bad-link' && member) {
+      forgetMembership(member)
+      // They were put out and then got this new link, so they are asked again.
+      if (found) return location.reload()
+    }
     const details = name === 'waiting' || name === 'recording' ? call.media?.id : name === 'elsewhere' ? call.pending > 0 : ''
     stage.show(`${name} ${details}`, screens[name])
   }

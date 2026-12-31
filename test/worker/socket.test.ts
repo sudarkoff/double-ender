@@ -259,6 +259,13 @@ test('a revoked guest is put out and cannot come back, but what they recorded st
   expect(await session.recordChunk(guest, 'cam', chunk(0))).toMatchObject({ ok: true })
   expect(await session.registerTrack(guest, track(guest, takeId, { startedAtMs: 6 }))).toMatchObject({ ok: true })
   expect(await session.registerTrack(guest, track(guest, takeId, { trackId: 'new' }))).toMatchObject({ ok: false, status: 404 })
+
+  // A new link lets in whoever agrees again, not the browser that was put out.
+  const { token } = await json<{ token: string }>(host(`/${sessionId}/invites/${guest.participantId}`))
+  await expect.poll((await connect(guest)).closed).toBe(CLOSED.refused)
+  expect(await session.registerTrack(guest, track(guest, takeId, { trackId: 'new' }))).toMatchObject({ ok: false, status: 404 })
+  const again = await connect(await json<Member>(guestJoin(token)))
+  expect(person(await again.state(), 'Sam')).toMatchObject({ connected: true })
 })
 
 test('one person can have 100 tracks in a take, and a track can last a day', async () => {

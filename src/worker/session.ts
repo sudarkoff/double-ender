@@ -32,7 +32,7 @@ const SCHEMA = `
     consent_at_ms INTEGER, consent_text_version INTEGER, headphones INTEGER NOT NULL DEFAULT 1
   );
   -- One for each browser the person has joined with, so that an older one can still upload.
-  CREATE TABLE IF NOT EXISTS secrets (hash TEXT PRIMARY KEY, participant_id TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS secrets (hash TEXT PRIMARY KEY, participant_id TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS pages (id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (id, participant_id));
   CREATE TABLE IF NOT EXISTS takes (
     id TEXT PRIMARY KEY, record_pressed_at_ms INTEGER NOT NULL, stopped_at_ms INTEGER, finished INTEGER NOT NULL DEFAULT 0,
@@ -159,13 +159,11 @@ export class Session extends DurableObject<Env> {
   async revokeInvite(participantId: string): Promise<Answer> {
     const changed = this.#setInvite(participantId, null)
     if (!changed.ok) return changed
+    // On the secrets, so that a new link doesn't let the old browser back in.
+    this.#sql.exec('UPDATE secrets SET revoked = 1 WHERE participant_id = ?', participantId)
     for (const socket of this.#sockets()) if (attachment(socket).participantId === participantId) this.#dismiss(socket, CLOSED.refused)
     this.#broadcast()
     return OK
-  }
-
-  #isRevoked(participantId: string): boolean {
-    return this.#sql.exec("SELECT 1 FROM participants WHERE id = ? AND role = 'guest' AND invite_hash IS NULL", participantId).toArray().length > 0
   }
 
   /** Who a link is for. */
@@ -241,7 +239,7 @@ export class Session extends DurableObject<Env> {
     if (t.participantId !== who.participantId) return refuse(403)
     if (existing && (existing.take_id !== t.takeId || existing.kind !== t.kind)) return refuse(409)
     if (!existing) {
-      if (this.#isRevoked(who.participantId)) return refuse(404)
+      if (who.revoked) return refuse(404)
       const { n } = this.#sql.exec<{ n: number }>('SELECT count(*) AS n FROM tracks WHERE take_id = ? AND participant_id = ?', t.takeId, who.participantId).one()
       if (n >= MAX_TRACKS) return refuse(413)
     }
@@ -351,7 +349,7 @@ export class Session extends DurableObject<Env> {
     const who = await this.#authorize({ secret })
     const { 0: client, 1: server } = new WebSocketPair()
     const headers = { 'Sec-WebSocket-Protocol': PROTOCOL }
-    if (!who.ok || this.#isRevoked(who.participantId)) {
+    if (!who.ok || who.revoked) {
       // A browser can't see why an upgrade fails, but it can see a close code.
       server.accept()
       server.close(!who.ok && who.status === 410 ? CLOSED.deleted : CLOSED.refused)
@@ -516,7 +514,10 @@ export class Session extends DurableObject<Env> {
 
   async #newSecret(participantId: string): Promise<{ ok: true; participantId: string; secret: string }> {
     const secret = random()
-    this.#sql.exec('INSERT INTO secrets VALUES (?, ?)', await sha256(secret), participantId)
+    // The link may have been revoked since it was checked.
+    this.#sql.exec(
+      "INSERT INTO secrets SELECT ?, id, role = 'guest' AND invite_hash IS NULL FROM participants WHERE id = ?", await sha256(secret), participantId,
+    )
     return { ok: true, participantId, secret }
   }
 
@@ -543,12 +544,12 @@ export class Session extends DurableObject<Env> {
     return row.deleted ? refuse(410) : { ok: true, sessionId: row.id }
   }
 
-  async #authorize(caller: Caller): Promise<Answer<{ sessionId: string; participantId: string }>> {
+  async #authorize(caller: Caller): Promise<Answer<{ sessionId: string; participantId: string; revoked: boolean }>> {
     const hash = await sha256(caller.secret)
     const session = this.#session()
     if (!session.ok) return session
-    const row = this.#sql.exec<{ id: string }>('SELECT participant_id AS id FROM secrets WHERE hash = ?', hash).toArray()[0]
-    return row ? { ok: true, sessionId: session.sessionId, participantId: row.id } : refuse(401)
+    const row = this.#sql.exec<{ id: string; revoked: number }>('SELECT participant_id AS id, revoked FROM secrets WHERE hash = ?', hash).toArray()[0]
+    return row ? { ok: true, sessionId: session.sessionId, participantId: row.id, revoked: row.revoked === 1 } : refuse(401)
   }
 
   async #ownTrack(caller: Caller, trackId: string): Promise<Answer<{ sessionId: string; row: TrackRow }>> {

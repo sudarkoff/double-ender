@@ -36,7 +36,8 @@ const REASONS = {
   403: 'Not yours',
   404: 'Not found',
   409: 'Conflict',
-  410: 'This session was deleted', 413: 'Too much',
+  410: 'This session was deleted',
+  413: 'Too much',
 }
 
 /** Turns a refusal from the session into its HTTP error. */
