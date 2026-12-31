@@ -9,14 +9,16 @@ import { buildManifest, hasContent, manifestKey, missingSeqs, type Participant, 
 export interface Caller {
   secret: string
 }
-export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 }
+export type Refusal = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 410 | 413 }
 export type Answer<T = object> = ({ ok: true } & T) | Refusal
 
 /** Changes that come after the manifest are gathered for this long. A failed write is tried again after it too. */
 const REWRITE_MS = 10_000
 const SECOND_SWEEP_MS = 10 * 60_000
-/** About 110 hours of recording. It bounds the work a wrong number can cause. */
-const MAX_SEQ = 100_000
+/** A day of recording. Together with the number of tracks it bounds the work that wrong numbers can cause. */
+const MAX_SEQ = 21_600
+/** Each reload during a take adds two. */
+const MAX_TRACKS = 100
 
 const CHUNK_SECONDS = 4
 
@@ -153,9 +155,17 @@ export class Session extends DurableObject<Env> {
     return changed.ok ? { ok: true, token } : changed
   }
 
-  /** The guest's browser can go on uploading, but nobody new gets in. */
+  /** Puts the guest out. Their browser can only finish uploading what it had already recorded. */
   async revokeInvite(participantId: string): Promise<Answer> {
-    return this.#setInvite(participantId, null)
+    const changed = this.#setInvite(participantId, null)
+    if (!changed.ok) return changed
+    for (const socket of this.#sockets()) if (attachment(socket).participantId === participantId) this.#dismiss(socket, CLOSED.refused)
+    this.#broadcast()
+    return OK
+  }
+
+  #isRevoked(participantId: string): boolean {
+    return this.#sql.exec("SELECT 1 FROM participants WHERE id = ? AND role = 'guest' AND invite_hash IS NULL", participantId).toArray().length > 0
   }
 
   /** Who a link is for. */
@@ -230,6 +240,11 @@ export class Session extends DurableObject<Env> {
     if (existing && existing.participant_id !== who.participantId) return refuse(403)
     if (t.participantId !== who.participantId) return refuse(403)
     if (existing && (existing.take_id !== t.takeId || existing.kind !== t.kind)) return refuse(409)
+    if (!existing) {
+      if (this.#isRevoked(who.participantId)) return refuse(404)
+      const { n } = this.#sql.exec<{ n: number }>('SELECT count(*) AS n FROM tracks WHERE take_id = ? AND participant_id = ?', t.takeId, who.participantId).one()
+      if (n >= MAX_TRACKS) return refuse(413)
+    }
     // The end is only ever set by completeTrack, so a late repeat can't reopen a track.
     this.#sql.exec(
       `INSERT INTO tracks (id, take_id, participant_id, kind, mime_type, started_at_ms, settings, clock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -336,10 +351,10 @@ export class Session extends DurableObject<Env> {
     const who = await this.#authorize({ secret })
     const { 0: client, 1: server } = new WebSocketPair()
     const headers = { 'Sec-WebSocket-Protocol': PROTOCOL }
-    if (!who.ok) {
+    if (!who.ok || this.#isRevoked(who.participantId)) {
       // A browser can't see why an upgrade fails, but it can see a close code.
       server.accept()
-      server.close(who.status === 410 ? CLOSED.deleted : CLOSED.refused)
+      server.close(!who.ok && who.status === 410 ? CLOSED.deleted : CLOSED.refused)
       return new Response(null, { status: 101, webSocket: client, headers })
     }
     const { participantId } = who

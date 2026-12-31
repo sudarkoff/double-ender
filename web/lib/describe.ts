@@ -72,8 +72,8 @@ export interface GuestView {
 
 export function guestScreen(v: GuestView): GuestScreen {
   if (v.closed === 'deleted') return 'deleted'
-  if (v.closed === 'refused') return 'bad-link'
   if (v.recording) return 'recording'
+  if (v.closed === 'refused') return v.pending > 0 ? 'uploading' : 'bad-link'
   if (v.closed === 'taken-over') return 'elsewhere'
   if (!v.member) return v.ended ? 'over' : 'consent'
   if (!v.me) return 'connecting'

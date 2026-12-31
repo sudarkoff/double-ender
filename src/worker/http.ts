@@ -46,10 +46,16 @@ export function accept<A extends { ok: true } | Refusal>(answer: A): Extract<A, 
 }
 
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
-  // Checked before reading, so that a stranger can't fill the memory.
-  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_JSON) throw new HttpError(413, 'Too large')
-  const text = await request.text()
-  if (text.length > MAX_JSON) throw new HttpError(413, 'Too large')
+  // Counted while reading, so that a stranger can't fill the memory.
+  const decoder = new TextDecoder()
+  let text = ''
+  let bytes = 0
+  for await (const part of request.body ?? []) {
+    bytes += part.byteLength
+    if (bytes > MAX_JSON) throw new HttpError(413, 'Too large')
+    text += decoder.decode(part, { stream: true })
+  }
+  text += decoder.decode()
   try {
     return Object(JSON.parse(text))
   } catch {

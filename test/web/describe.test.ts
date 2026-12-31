@@ -70,4 +70,5 @@ test('which screen the guest sees', () => {
   expect(screen({ closed: 'taken-over', recording: true })).toBe('recording')
   expect(screen({ closed: 'deleted' })).toBe('deleted')
   expect(screen({ closed: 'refused' })).toBe('bad-link')
+  expect(screen({ closed: 'refused', pending: 2 })).toBe('uploading')
 })

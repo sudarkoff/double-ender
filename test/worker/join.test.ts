@@ -109,3 +109,18 @@ test('pages keep the link to themselves', async () => {
   const home = await exports.default.fetch(new Request('https://x.test/', { redirect: 'manual' }))
   expect(home.headers.get('Location')).toBe('https://x.test/host')
 })
+
+test('a body that does not say how long it is is cut off at the limit', async () => {
+  const { token } = await newSession()
+  let sent = 0
+  const body = new ReadableStream({
+    pull(controller) {
+      sent += 16 * 1024
+      controller.enqueue(new Uint8Array(16 * 1024).fill(32))
+      if (sent >= 4 * 1024 * 1024) controller.close()
+    },
+  })
+  const request = new Request(`https://x.test/guest/api/${token}/join`, { method: 'POST', body, duplex: 'half' } as RequestInit)
+  expect(await status(exports.default.fetch(request))).toBe(413)
+  expect(sent).toBeLessThan(1024 * 1024)
+})

@@ -246,3 +246,28 @@ test('a guest hears that their upload is finished, also when a chunk was lost in
   }
   expect(person(await sam.state(), 'Sam')).toMatchObject({ done: true, chunks: 2, stored: 1 })
 })
+
+test('a revoked guest is put out and cannot come back, but what they recorded still uploads', async () => {
+  const { session, sessionId, guest, george, sam } = await call2()
+  george.send({ type: 'start' })
+  const takeId = (await george.state()).take!.id
+  await session.registerTrack(guest, track(guest, takeId))
+  expect(await status(host(`/${sessionId}/invites/${guest.participantId}`, 'DELETE'))).toBe(200)
+  await expect.poll(sam.closed).toBe(CLOSED.refused)
+  await expect.poll((await connect(guest)).closed).toBe(CLOSED.refused)
+  expect(person(await george.state(), 'Sam')).toMatchObject({ connected: false })
+  expect(await session.recordChunk(guest, 'cam', chunk(0))).toMatchObject({ ok: true })
+  expect(await session.registerTrack(guest, track(guest, takeId, { startedAtMs: 6 }))).toMatchObject({ ok: true })
+  expect(await session.registerTrack(guest, track(guest, takeId, { trackId: 'new' }))).toMatchObject({ ok: false, status: 404 })
+})
+
+test('one person can have 100 tracks in a take, and a track can last a day', async () => {
+  const { session, guest, george } = await call2()
+  george.send({ type: 'start' })
+  const takeId = (await george.state()).take!.id
+  for (let i = 0; i < 100; i++) expect(await session.registerTrack(guest, track(guest, takeId, { trackId: `t${i}` }))).toMatchObject({ ok: true })
+  expect(await session.registerTrack(guest, track(guest, takeId, { trackId: 't100' }))).toMatchObject({ ok: false, status: 413 })
+  expect(await session.registerTrack(guest, track(guest, takeId, { trackId: 't5' }))).toMatchObject({ ok: true })
+  expect(await session.reportSeq(guest, 't5', 21_600)).toMatchObject({ ok: true })
+  expect(await session.reportSeq(guest, 't5', 21_601)).toMatchObject({ ok: false })
+})
