@@ -5,8 +5,7 @@ import { isSupported } from './lib/browser.ts'
 import { Call, forgetSession } from './lib/call.ts'
 import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
-import { clockText } from './lib/progress.ts'
-import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
+import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, takeScreen, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
@@ -94,8 +93,8 @@ async function start(): Promise<void> {
     },
     connecting: () => message('calm', 'Connecting', 'If this takes long, check your internet connection.'),
     setup: () => setupScreen({ call, heading: 'Look and sound OK?', button: `Join ${hostName}` }),
-    waiting: () => callScreen(false),
-    recording: () => callScreen(true),
+    waiting,
+    recording,
     uploading() {
       const bar = progressBar()
       const [sent, left] = [h('strong'), h('span')]
@@ -165,34 +164,48 @@ async function start(): Promise<void> {
     'bad-link': badLink,
   }
 
-  function callScreen(recording: boolean): Screen {
-    const time = h('div', { className: 'time' })
+  /** The host's place is kept even before they are there. */
+  function pictures(showTiles: (key: string, build: () => HTMLElement[]) => void): void {
+    const others = (call.state?.people ?? []).filter((p) => p.id !== call.me?.id && (p.connected || p.role === 'host'))
+    showTiles(peopleKey(others, call.live), () => [...others.map((p) => otherTile(p, call.live)), selfTile('You', call, 'corner')])
+  }
+  /** While the line works, the host sees any trouble and can deal with it. */
+  const troubles = (offline: string) => callNotice(call, [offline, call.trouble && TROUBLES[call.trouble]].filter(Boolean).join(' '))
+
+  function waiting(): Screen {
     const notice = h('p', { className: 'notice', role: 'status' })
     const problem = notRecording(call)
     const tiles = h('div', { className: 'tiles' })
     const showTiles = keyed(tiles)
     return {
-      tone: recording ? 'recording' : 'calm',
-      title: recording ? 'Recording' : 'You’re in',
+      tone: 'calm',
+      title: 'You’re in',
       element: h('main', {},
-        h('div', { className: 'row between' }, h('h1', { className: 'live' }, recording ? 'Recording' : 'You’re in, not recording yet'), time),
+        h('h1', { className: 'live' }, 'You’re in, not recording yet'),
         notice,
-        !recording && problem.element,
+        problem.element,
         tiles,
-        h('p', {}, recording ? `Keep this tab open. Want something left out? Just tell ${hostName}.` : `Keep this tab open. ${hostName} starts the recording.`)),
+        h('p', {}, `Keep this tab open. ${hostName} starts the recording.`)),
       update() {
         problem.update()
-        // The host's place is kept even before they are there.
-        const others = (call.state?.people ?? []).filter((p) => p.id !== call.me?.id && (p.connected || p.role === 'host'))
-        showTiles(peopleKey(others, call.live), () => [...others.map((p) => otherTile(p, call.live)), selfTile('You', call, 'corner')])
-        const take = call.state?.take
-        if (recording && take) setText(time, clockText(call.clock.now() - take.startedAtMs))
-        // While the line works, the host sees any trouble and can deal with it.
-        setText(notice, callNotice(call, [
-          recording ? 'You’re offline. You’re still being recorded, and we’re reconnecting.' : 'You’re offline. We’re reconnecting.',
-          call.trouble && TROUBLES[call.trouble],
-        ].filter(Boolean).join(' ')))
+        pictures(showTiles)
+        setText(notice, troubles('You’re offline. We’re reconnecting.'))
       },
+    }
+  }
+
+  function recording(): Screen {
+    const screen = takeScreen()
+    return {
+      tone: 'recording',
+      title: 'Recording',
+      element: screen.element,
+      update() {
+        pictures(screen.showTiles)
+        screen.update(call, `Keep this tab open. Want something left out? Just tell ${hostName}.`,
+          [troubles('You’re offline. You’re still being recorded, and we’re reconnecting.')])
+      },
+      close: screen.close,
     }
   }
 

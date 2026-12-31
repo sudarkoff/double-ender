@@ -63,12 +63,26 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 /* What is left beside the picture must not look like a part of it. */
 .tile:not(.corner):has(video) { background: transparent; }
+.frame { position: relative; overflow: hidden; border-radius: inherit; --ratio: calc(16 / 9); width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
+.tile:has(> .frame) { container-type: size; }
 .tile .mirror { transform: scaleX(-1); }
 .tile .who { position: absolute; left: 12px; bottom: 12px; padding: 4px 12px; border-radius: 14px; background: var(--ink); color: #fff; font-size: 16px; font-weight: 600; }
 .tile .big { font-size: clamp(40px, 6vw, 80px); font-weight: 800; letter-spacing: -0.035em; }
 /* Among three or more it would cover somebody, so there it is a picture like the others. */
 .tiles:not(:has(> :nth-child(3))) .corner { position: absolute; right: 20px; bottom: 20px; width: 22%; min-width: 150px; aspect-ratio: 16 / 9; box-shadow: 0 0 0 4px var(--bg); }
 .preview { aspect-ratio: 16 / 9; }
+
+/* During a take, the pictures get all the room there is. */
+.take.page { height: 100dvh; min-height: 0; padding: 0; gap: 0; }
+.take .tiles { min-height: 120px; gap: 4px; grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+.take .tile { border-radius: 0; }
+.take .tiles:not(:has(> :nth-child(3))) .corner { right: 16px; bottom: 16px; width: 20%; }
+.take .notice { flex: none; border-radius: 0; background: #fff; color: var(--burgundy); font-weight: 700; white-space: pre-line; }
+.controls { flex: none; min-height: 72px; padding: 10px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
+.controls h1 { font-size: 24px; letter-spacing: -0.02em; }
+.controls .time { font-size: 24px; }
+.controls .line { flex: 1 1 200px; }
+.controls .main { min-height: 48px; }
 
 .people { flex: 1 1 520px; list-style: none; margin: 0; padding: 0; }
 .people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 12px 0; font-size: 19px; }
