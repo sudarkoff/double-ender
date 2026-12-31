@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { type BrowserContext, chromium, expect, type Page, test } from '@playwright/test'
@@ -12,65 +12,116 @@ const URL = process.env.E2E_URL ?? 'http://localhost:8799'
 const TOKEN = process.env.E2E_TOKEN ?? 'e2e-token'
 const SECONDS = 1000
 
-let context: BrowserContext
-let folder: string
+interface TestWindow {
+  testStream: MediaStream
+  /** Plays a short loud beep into the microphone at this computer time. */
+  beepAt(ms: number): void
+}
 
-test.beforeEach(async ({}, info) => {
+let folder: string
+let browsers: BrowserContext[]
+
+test.beforeEach(({}, info) => {
   mkdirSync(info.outputDir, { recursive: true })
   folder = mkdtempSync(info.outputPath('run-'))
-  context = await chromium.launchPersistentContext(join(folder, 'profile'), {
+  browsers = []
+})
+test.afterEach(() => Promise.all(browsers.map((b) => b.close())))
+
+/** A separate Chrome with its own profile, as on another computer. */
+async function openBrowser(name: string): Promise<BrowserContext> {
+  const browser = await chromium.launchPersistentContext(join(folder, name), {
     channel: 'chrome',
+    viewport: { width: 1280, height: 800 },
     args: [
       '--use-fake-device-for-media-stream=fps=30',
       '--use-fake-ui-for-media-stream',
       '--autoplay-policy=no-user-gesture-required',
     ],
   })
-  await context.addInitScript((token) => {
-    localStorage.setItem('token', token)
+  browsers.push(browser)
+  await browser.addInitScript(() => {
     // On a Mac, even Chrome's fake microphone waits for system permission, so a tone stands in for it.
     const devices = navigator.mediaDevices
     const original = devices.getUserMedia.bind(devices)
     devices.getUserMedia = async (constraints) => {
       const stream = await original({ video: constraints?.video })
       const audio = new AudioContext({ sampleRate: 48_000 })
-      const tone = audio.createOscillator()
       const output = audio.createMediaStreamDestination()
-      tone.connect(output)
-      tone.start()
-      Object.assign(window, { testStream: stream })
+      const play = (volume: number, from: number, to?: number) => {
+        const tone = new OscillatorNode(audio)
+        tone.connect(new GainNode(audio, { gain: volume })).connect(output)
+        tone.start(from)
+        if (to) tone.stop(to)
+      }
+      play(0.05, 0)
+      const beepAt = (ms: number) => {
+        const from = audio.currentTime + (ms - Date.now()) / 1000
+        play(0.8, from, from + 0.2)
+      }
+      Object.assign(window, { testStream: stream, beepAt })
       stream.addTrack(output.stream.getAudioTracks()[0]!)
       return stream
     }
-    const locks: WakeLockSentinel[] = []
-    Object.assign(window, { testLocks: locks })
-    const request = navigator.wakeLock.request.bind(navigator.wakeLock)
-    navigator.wakeLock.request = async (type) => {
-      const lock = await request(type)
-      locks.push(lock)
-      return lock
-    }
-  }, TOKEN)
-})
-test.afterEach(() => context.close())
+  })
+  return browser
+}
 
-async function openPage(): Promise<Page> {
-  const page = await context.newPage()
+async function openPage(browser: BrowserContext, url: string): Promise<Page> {
+  const page = await browser.newPage()
   page.on('pageerror', (error) => console.error(error))
-  await page.goto(URL)
-  await expect(page.locator('#state')).toHaveText('Ready')
+  await page.goto(url)
   return page
 }
 
-async function record(page: Page): Promise<string> {
-  await page.click('#record')
-  await expect(page.locator('#state')).toHaveText('Recording')
-  return page.locator('#take').innerText()
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
+const heading = (page: Page, name: string | RegExp) => expect(page.getByRole('heading', { name })).toBeVisible({ timeout: 60_000 })
+const snap = (page: Page, name: string) => page.screenshot({ path: `test-results/pages/${name}.png` })
+
+async function newSession() {
+  const hostBrowser = await openBrowser('host')
+  const host = await openPage(hostBrowser, `${URL}/host`)
+  await host.getByLabel('Host token').fill(TOKEN)
+  await button(host, 'Sign in').click()
+  await button(host, 'New session').click()
+  await host.getByLabel('What is it about?').fill('Sam, on running a team')
+  await host.getByLabel(/Who are your guests/).fill('Sam')
+  await host.getByLabel(/Your name/).fill('George')
+  await button(host, 'Create session').click()
+  await host.waitForURL(/\/host\/.+/)
+  const sessionId = host.url().split('/').pop()!
+  const link = await host.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('link:'))!)!)
+  return { hostBrowser, host, sessionId, link }
 }
 
-async function stop(page: Page, take: string) {
-  await page.click('#stop')
-  await expect(page.locator('#log')).toContainText(`Take ${take} is uploaded`, { timeout: 60_000 })
+async function agree(guest: Page) {
+  await guest.getByRole('checkbox').check()
+  await button(guest, 'Turn on camera and mic').click()
+}
+
+/** Both people are in the call. */
+async function startCall() {
+  const { hostBrowser, host, sessionId, link } = await newSession()
+  await button(host, 'Join').click()
+  const guestBrowser = await openBrowser('guest')
+  const guest = await openPage(guestBrowser, link)
+  await agree(guest)
+  await button(guest, 'Join George').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await expect(host.locator('.people li').filter({ hasText: 'Sam' })).toContainText('Ready')
+  return { hostBrowser, host, guestBrowser, guest, sessionId, link }
+}
+
+async function record(host: Page, ...others: Page[]) {
+  await button(host, 'Record').click()
+  for (const page of [host, ...others]) await heading(page, 'Recording')
+}
+
+/** Ends the call from the calm screen and waits until everything is in. */
+async function end(host: Page, guest: Page) {
+  await button(host, 'End the call').click()
+  await heading(guest, /All done/)
+  await heading(host, 'Everything is here')
 }
 
 /** Copies the local bucket to a stand-in for R2's S3 address, which is what the real tool talks to. */
@@ -99,26 +150,33 @@ async function tool(args: string[], env: Record<string, string>): Promise<string
   return stdout
 }
 
-/** Waits for the take's manifest to reach `revision`, then downloads it with the real tool. */
-async function fetchTake(take: string, revision = 1) {
-  const out = join(folder, `take-${revision}`)
+/** Waits until this many takes of the session have a manifest, then downloads them with the real tool. */
+async function fetchTakes(sessionId: string, count = 1) {
   for (let attempt = 1; ; attempt++) {
     const bucket = await openBucket()
     try {
-      const line = (await tool([], bucket.env)).split('\n').find((l) => l.includes(take))
-      if (line && Number(/revision (\d+)/.exec(line)?.[1]) >= revision) {
-        const report = await tool([line.split(' ')[0]!, '--out', out], bucket.env)
-        const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')) as ReturnType<typeof buildManifest>
-        const get = (kind: 'cam' | 'mic') => ({
-          track: manifest.tracks.find((t) => t.kind === kind)!,
-          file: join(out, readdirSync(out).find((name) => name.includes(`_${kind}_1`))!),
-        })
-        return { report, manifest, cam: get('cam'), mic: get('mic') }
+      const keys = (await tool([], bucket.env)).split('\n').filter((l) => l.includes(sessionId)).map((l) => l.split(' ')[0]!)
+      if (keys.length === count) {
+        const takes = await Promise.all(keys.map(async (key, i) => {
+          const out = join(folder, `take-${i}`)
+          const report = await tool([key, '--out', out], bucket.env)
+          const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')) as ReturnType<typeof buildManifest>
+          const tracks = (person: string, kind: 'cam' | 'mic') => {
+            const { id } = manifest.participants.find((p) => p.name === person)!
+            return manifest.tracks
+              .filter((t) => t.participantId === id && t.kind === kind)
+              .sort((a, b) => a.startedAtMs! - b.startedAtMs!)
+              // The tool prints the name of the file each track went to.
+              .map((t) => ({ ...t, file: join(out, report.split('\n').find((l) => l.includes(t.id))!.split(':')[0]!) }))
+          }
+          return { report, manifest, tracks }
+        }))
+        return takes.sort((a, b) => a.manifest.recordPressedAtMs - b.manifest.recordPressedAtMs)
       }
     } finally {
       bucket.close()
     }
-    if (attempt === 15) throw new Error(`No manifest with revision ${revision} for ${take}`)
+    if (attempt === 15) throw new Error(`Not ${count} manifests for ${sessionId}`)
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
 }
@@ -136,100 +194,199 @@ function convert(cam: string, mic: string) {
   return [mov, wav].map((file) => Number(probe('format=duration', file)))
 }
 
-test('a 30-second take arrives complete and converts', async () => {
-  // Left over from a session that is gone. It must not hold up this one.
-  await context.addInitScript(() => localStorage.setItem('running', JSON.stringify(['s_gone/takes/t_gone'])))
-  const page = await openPage()
-  const take = await record(page)
-  await page.waitForTimeout(30 * SECONDS)
-  await stop(page, take)
-  const { report, cam, mic } = await fetchTake(take)
-  console.log(report, cam.track.mimeType, '|', mic.track.mimeType)
-  expect(report.match(/missing: none/g)).toHaveLength(2)
-  expect(probe('stream=codec_name', cam.file).split('\n').sort()).toEqual([expect.stringMatching(/aac|opus/), 'h264'])
-  expect(probe('stream=codec_name', mic.file)).toBe('opus')
-  const durations = convert(cam.file, mic.file)
-  console.log({ durations })
-  for (const seconds of durations) {
-    expect(seconds).toBeGreaterThan(28)
-    expect(seconds).toBeLessThan(32)
+/** Server time of the beep, worked out from the file the way an editor would. */
+function beepTime(track: { file: string; startedAtMs: number | null }): number {
+  const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', track.file, '-ac', '1', '-ar', '48000', '-f', 's16le', '-'], { maxBuffer: 1 << 28 })
+  for (let i = 0; i + 1 < pcm.length; i += 2) if (Math.abs(pcm.readInt16LE(i)) > 13_000) return track.startedAtMs! + i / 96
+  throw new Error(`No beep in ${track.file}`)
+}
+
+test('two people, two takes, from a new session to all done', async () => {
+  const { host, guest, sessionId } = await startCall()
+  await snap(host, 'host-ready')
+  await snap(guest, 'guest-waiting')
+  await record(host, guest)
+  await host.waitForTimeout(3 * SECONDS)
+  const beep = Date.now() + 2 * SECONDS
+  for (const page of [host, guest]) await page.evaluate((ms) => (window as unknown as TestWindow).beepAt(ms), beep)
+  await host.waitForTimeout(12 * SECONDS)
+  await snap(host, 'host-recording')
+  await snap(guest, 'guest-recording')
+  await button(host, 'Side by side').click()
+  const picture = () => host.getByLabel('Your camera').evaluate((v: HTMLVideoElement) => v.videoWidth > 0 && !v.paused)
+  await expect.poll(picture).toBe(true)
+  await snap(host, 'host-recording-side')
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+
+  await record(host, guest)
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  await snap(host, 'host-done')
+  await snap(guest, 'guest-done')
+
+  const takes = await fetchTakes(sessionId, 2)
+  expect(takes.map((t) => t.manifest.status)).toEqual(['complete', 'complete'])
+  for (const { report } of takes) expect(report.match(/missing: none/g)).toHaveLength(4)
+  const [first] = takes
+  for (const person of ['George', 'Sam']) {
+    const durations = convert(first!.tracks(person, 'cam')[0]!.file, first!.tracks(person, 'mic')[0]!.file)
+    console.log(person, durations, first!.tracks(person, 'mic')[0]!.clock)
+    for (const seconds of durations) expect(seconds).toBeGreaterThan(13)
   }
+  const times = ['George', 'Sam'].map((person) => beepTime(first!.tracks(person, 'mic')[0]!))
+  console.log('beep apart by', times[0]! - times[1]!, 'ms')
+  expect(Math.abs(times[0]! - times[1]!)).toBeLessThan(50)
+
+  await host.goto(`${URL}/host`)
+  await expect(host.locator('.sessions li').filter({ has: host.locator(`a[href$="${sessionId}"]`) })).toContainText('Complete')
+  await snap(host, 'host-sessions')
 })
 
-test('after a crash, everything on disk uploads', async () => {
-  const page = await openPage()
-  const take = await record(page)
-  await page.waitForTimeout(15 * SECONDS)
-  const crashed = page.waitForEvent('crash')
-  const cdp = await context.newCDPSession(page)
+test('a guest whose tab crashes is back in the take by themselves', async () => {
+  const { host, guest, guestBrowser, sessionId, link } = await startCall()
+  await record(host, guest)
+  await host.waitForTimeout(10 * SECONDS)
+  const crashed = guest.waitForEvent('crash')
+  const cdp = await guestBrowser.newCDPSession(guest)
   void cdp.send('Page.crash').catch(() => {})
   await crashed
-  await page.close()
+  await guest.close()
+  await expect(host.locator('.people')).toContainText('Lost contact')
 
-  const again = await openPage()
-  await expect(again.locator('#log')).toContainText(`Take ${take} is uploaded`, { timeout: 60_000 })
-  const { report, cam, mic } = await fetchTake(take)
-  expect(report.match(/interrupted, missing: none/g)).toHaveLength(2)
-  const durations = convert(cam.file, mic.file)
-  console.log(report, { durations })
-  // 15 seconds, less the slice that was still being filled.
-  expect(durations[1]).toBeGreaterThan(10.5)
+  const again = await openPage(guestBrowser, link)
+  await heading(again, 'Recording')
+  await host.waitForTimeout(8 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(again, 'You’re in, not recording yet')
+  await end(host, again)
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest.status).toBe('complete')
+  for (const kind of ['cam', 'mic'] as const) {
+    expect(take!.tracks('Sam', kind).map((t) => t.interrupted)).toEqual([true, false])
+    expect(take!.tracks('George', kind).map((t) => t.interrupted)).toEqual([false])
+  }
+  expect(take!.report.match(/missing: none/g)).toHaveLength(6)
 })
 
-test('20 seconds offline loses nothing', async () => {
-  const page = await openPage()
-  const take = await record(page)
-  await page.waitForTimeout(6 * SECONDS)
-  await context.setOffline(true)
-  await page.waitForTimeout(20 * SECONDS)
-  expect(Number(await page.locator('#pending').innerText())).toBeGreaterThan(4)
-  await context.setOffline(false)
-  await page.waitForTimeout(4 * SECONDS)
-  await stop(page, take)
-  const { manifest, report } = await fetchTake(take)
-  expect(manifest.status).toBe('complete')
-  expect(report.match(/missing: none/g)).toHaveLength(2)
+test('Stop reaches a guest who was offline, and nothing is lost', async () => {
+  const { host, guest, guestBrowser, sessionId } = await startCall()
+  await record(host, guest)
+  await host.waitForTimeout(6 * SECONDS)
+  await guestBrowser.setOffline(true)
+  await host.waitForTimeout(10 * SECONDS)
+  await button(host, 'Stop').click()
+  await host.waitForTimeout(10 * SECONDS)
+  await guestBrowser.setOffline(false)
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest.status).toBe('complete')
+  expect(take!.report.match(/missing: none/g)).toHaveLength(4)
 })
 
-test('an unplugged camera shows on the page, and the wake lock comes back after it is dropped', async () => {
-  const page = await openPage()
-  const take = await record(page)
-  const locks = () => page.evaluate(() => (window as unknown as { testLocks: WakeLockSentinel[] }).testLocks.map((l) => l.released))
-  await expect.poll(locks).toEqual([false])
-  await page.evaluate(() => (window as unknown as { testLocks: WakeLockSentinel[] }).testLocks[0]!.release())
-  await expect.poll(locks).toEqual([true, false])
+test('a second browser takes over from the first', async () => {
+  const { host, guest, sessionId, link } = await startCall()
+  await record(host, guest)
+  await host.waitForTimeout(6 * SECONDS)
+  const second = await openPage(await openBrowser('second'), link)
+  await agree(second)
+  await heading(guest, 'You joined in another window')
+  await button(second, 'Join George').click()
+  await heading(second, 'Recording')
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(second, 'You’re in, not recording yet')
+  await end(host, second)
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest.status).toBe('complete')
+  expect(take!.tracks('Sam', 'cam')).toHaveLength(2)
+  expect(take!.report.match(/missing: none/g)).toHaveLength(6)
+})
 
-  await page.waitForTimeout(5 * SECONDS)
-  await page.evaluate(() => {
-    const { testStream } = window as unknown as { testStream: MediaStream }
-    testStream.getVideoTracks()[0]!.dispatchEvent(new Event('ended'))
+test('the take goes on while the host reloads', async () => {
+  const { host, guest, sessionId } = await startCall()
+  await record(host, guest)
+  await host.waitForTimeout(6 * SECONDS)
+  host.on('dialog', (dialog) => void dialog.accept())
+  await host.reload()
+  await heading(host, 'Recording')
+  await heading(guest, 'Recording')
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest.status).toBe('complete')
+  expect([take!.tracks('George', 'mic').length, take!.tracks('Sam', 'mic').length]).toEqual([2, 1])
+})
+
+test('a slow upload keeps the guest on the yellow page until all of it is in', async () => {
+  const { host, guest, sessionId } = await startCall()
+  await record(host, guest)
+  await guest.route('**/chunks/**', (route) => route.abort())
+  await host.waitForTimeout(9 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await button(host, 'End the call').click()
+  await heading(guest, 'Keep this open')
+  await heading(host, 'Waiting for Sam')
+  await expect(guest.getByText(/^0% sent$/)).toBeVisible()
+  await snap(guest, 'guest-uploading')
+  await snap(host, 'host-waiting')
+  await guest.unroute('**/chunks/**')
+  await heading(guest, /All done/)
+  await heading(host, 'Everything is here')
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest.status).toBe('complete')
+})
+
+test('opening the call again leaves the guest’s camera off until they click', async () => {
+  const { host, guest, sessionId } = await startCall()
+  await record(host, guest)
+  await host.waitForTimeout(5 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  await button(host, 'Record another take').click()
+  await heading(guest, 'George opened the call again')
+  expect(await guest.evaluate(() => (window as unknown as TestWindow).testStream.getTracks().map((t) => t.readyState))).toEqual(['ended', 'ended'])
+  await snap(guest, 'guest-again')
+  await button(guest, 'Turn on camera and mic').click()
+  await button(guest, 'Join George').click()
+  await button(host, 'Join').click()
+  await expect(host.locator('.people li').filter({ hasText: 'Sam' })).toContainText('Ready')
+  await record(host, guest)
+  await host.waitForTimeout(5 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  expect((await fetchTakes(sessionId, 2)).map((t) => t.manifest.status)).toEqual(['complete', 'complete'])
+})
+
+test('a camera that dies is back in the next take', async () => {
+  const { host, guest, sessionId } = await startCall()
+  const unplug = () => guest.evaluate(() => {
+    const [video] = (window as unknown as TestWindow).testStream.getVideoTracks()
+    video!.stop()
+    video!.dispatchEvent(new Event('ended'))
   })
-  await expect(page.locator('#state')).toContainText('NOT RECORDING PROPERLY')
-  await page.waitForTimeout(5 * SECONDS)
-  await stop(page, take)
-  const { manifest, cam, mic } = await fetchTake(take)
-  expect(manifest.status).toBe('partial')
-  expect([cam.track.interrupted, mic.track.interrupted]).toEqual([true, false])
-  expect(mic.track.chunks.length).toBeGreaterThan(cam.track.chunks.length)
-  await expect.poll(locks).toEqual([true, true])
-})
-
-test('Finish while offline is partial, and going online completes it', async () => {
-  const page = await openPage()
-  const take = await record(page)
-  await page.waitForTimeout(6 * SECONDS)
-  // Only this browser's uploads fail, so the host can still press Stop and Finish.
-  await page.route('**/api/s/**', (route) => route.abort())
-  await page.waitForTimeout(9 * SECONDS)
-  await page.click('#stop')
-  await expect(page.locator('#state')).toHaveText('Stopped')
-  await page.waitForTimeout(1 * SECONDS)
-  await page.click('#finish')
-  const early = await fetchTake(take)
-  expect(early.manifest).toMatchObject({ status: 'partial', revision: 1 })
-  await page.unroute('**/api/s/**')
-  await expect(page.locator('#log')).toContainText(`Take ${take} is uploaded`, { timeout: 60_000 })
-  const late = await fetchTake(take, 2)
-  expect(late.manifest.status).toBe('complete')
-  expect(late.cam.track.chunks.length).toBeGreaterThan(early.cam.track.chunks.length)
+  await record(host, guest)
+  await host.waitForTimeout(5 * SECONDS)
+  await unplug()
+  await expect(host.locator('.people')).toContainText('A camera or microphone stopped')
+  await host.waitForTimeout(3 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await record(host, guest)
+  await host.waitForTimeout(5 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await button(host, 'End the call').click()
+  await heading(guest, /All done/)
+  const [first, second] = await fetchTakes(sessionId, 2)
+  expect([first!.manifest.status, second!.manifest.status]).toEqual(['partial', 'complete'])
+  expect(probe('stream=codec_type', second!.tracks('Sam', 'cam')[0]!.file).split('\n').sort()).toEqual(['audio', 'video'])
 })

@@ -1,6 +1,12 @@
 export type Kind = 'cam' | 'mic'
 export type Ended = null | 'stopped' | 'interrupted'
 
+export interface ClockCheck {
+  /** Server time minus local time. */
+  offsetMs: number
+  roundTripMs: number
+}
+
 export interface TrackRecord {
   trackId: string
   sessionId: string
@@ -13,6 +19,8 @@ export interface TrackRecord {
   /** The highest chunk number so far, or -1 before the first chunk. */
   lastSeq: number
   ended: Ended
+  /** How this computer's clock compared with the server's at the start. */
+  clock: ClockCheck | null
   settings: Record<string, unknown>
 }
 

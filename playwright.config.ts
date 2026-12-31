@@ -6,10 +6,11 @@ export default defineConfig({
   testDir: 'test/e2e',
   timeout: 180_000,
   fullyParallel: true,
-  workers: 5,
+  // Each test runs two Chromes that encode video.
+  workers: 3,
   webServer: process.env.E2E_URL ? undefined : {
     command: 'npm run build && npx wrangler dev --port 8799 --var HOST_TOKEN:e2e-token --persist-to test-results/.wrangler-state',
-    url: 'http://localhost:8799/',
+    url: 'http://localhost:8799/host',
     reuseExistingServer: false,
   },
 })

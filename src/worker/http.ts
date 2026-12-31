@@ -1,7 +1,7 @@
 import type { TrackRecord } from '../recorder/types.ts'
 import type { Refusal } from './session.ts'
 
-const MAX_RECORD = 64 * 1024
+const MAX_JSON = 64 * 1024
 export const ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class HttpError extends Error {
@@ -37,6 +37,7 @@ const REASONS = {
   404: 'Not found',
   409: 'Conflict',
   410: 'This session was deleted',
+  413: 'Too much',
 }
 
 /** Turns a refusal from the session into its HTTP error. */
@@ -45,15 +46,40 @@ export function accept<A extends { ok: true } | Refusal>(answer: A): Extract<A, 
   return answer as Extract<A, { ok: true }>
 }
 
-export async function readRecord(request: Request, sessionId: string, trackId?: string): Promise<TrackRecord> {
-  const text = await request.text()
-  if (text.length > MAX_RECORD) throw new HttpError(413, 'Record is too large')
-  let r: Record<string, unknown>
+export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  // Counted while reading, so that a stranger can't fill the memory.
+  const decoder = new TextDecoder()
+  let text = ''
+  let bytes = 0
+  for await (const part of request.body ?? []) {
+    bytes += part.byteLength
+    if (bytes > MAX_JSON) throw new HttpError(413, 'Too large')
+    text += decoder.decode(part, { stream: true })
+  }
+  text += decoder.decode()
   try {
-    r = Object(JSON.parse(text))
+    return Object(JSON.parse(text))
   } catch {
     throw new HttpError(400, 'Bad JSON')
   }
+}
+
+/** A name or title. Control characters are refused, because people and agents read these in a terminal too. */
+export function readText(value: unknown, max: number, name: string): string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text || text.length > max || /\p{Cc}/u.test(text)) throw new HttpError(400, `Bad ${name}`)
+  return text
+}
+
+function readClock(value: unknown): TrackRecord['clock'] {
+  if (value === null || value === undefined) return null
+  const { offsetMs, roundTripMs } = Object(value)
+  if (!Number.isFinite(offsetMs) || !Number.isFinite(roundTripMs)) throw new HttpError(400, 'Bad clock')
+  return { offsetMs, roundTripMs }
+}
+
+export async function readRecord(request: Request, sessionId: string, trackId?: string): Promise<TrackRecord> {
+  const r = await readJson(request)
   const record: TrackRecord = {
     trackId: check(r.trackId, ID, 'trackId'),
     sessionId: check(r.sessionId, ID, 'sessionId'),
@@ -64,6 +90,7 @@ export async function readRecord(request: Request, sessionId: string, trackId?: 
     startedAtMs: r.startedAtMs as number | null,
     lastSeq: r.lastSeq as number,
     ended: r.ended as TrackRecord['ended'],
+    clock: readClock(r.clock),
     settings: r.settings as Record<string, unknown>,
   }
   if (record.startedAtMs !== null && !Number.isFinite(record.startedAtMs)) throw new HttpError(400, 'Bad startedAtMs')

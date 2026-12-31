@@ -1,19 +1,12 @@
-import { env, exports } from 'cloudflare:workers'
+import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
+import { call, HOST, host, newSession, status } from './client.ts'
 
-const HOST = 'host-token'
 let sessionId: string
 let secret: string
 let participantId: string
 let takeId: string
 
-const call = (path: string, token: string, init: RequestInit = {}) =>
-  exports.default.fetch(new Request(`https://x.test${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } }))
-async function status(response: Promise<Response>) {
-  const res = await response
-  await res.text()
-  return res.status
-}
 async function sha256(text: string) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -46,11 +39,13 @@ async function put({ text = 'abc', seq = '0', track = 'mic', token = secret, hea
   return status(call(`/api/s/${sessionId}/tracks/${track}/chunks/${seq}`, token, init))
 }
 const key = (seq = 0) => `rec/${sessionId}/${takeId}/${participantId}/mic/${String(seq).padStart(8, '0')}`
-const host = (path: string, method = 'POST') => call(`/host/api/sessions${path}`, HOST, { method })
 
 beforeEach(async () => {
-  ;({ sessionId, participantId, secret } = await (await host('')).json<Record<string, string>>() as never)
-  ;({ takeId } = await (await host(`/${sessionId}/takes`)).json<{ takeId: string }>())
+  const made = await newSession()
+  ;({ sessionId, participantId, secret } = made.host)
+  const take = await made.session.startTake([participantId])
+  if (!take.ok) throw new Error('No take')
+  takeId = take.takeId
   expect(await register()).toBe(200)
 })
 
@@ -126,7 +121,7 @@ test('bad IDs, numbers and headers are refused', async () => {
 })
 
 test('a track record is checked', async () => {
-  const bad = [{ sessionId: 'other' }, { takeId: 'a/b' }, { kind: '../../cam' }, { mimeType: 5 }, { startedAtMs: 'x' }, { settings: null }]
+  const bad = [{ sessionId: 'other' }, { takeId: 'a/b' }, { kind: '../../cam' }, { mimeType: 5 }, { startedAtMs: 'x' }, { settings: null }, { clock: 5 }]
   for (const over of bad) expect([over, await register({ trackId: 'new', ...over })]).toEqual([over, 400])
   expect(await complete({ ended: 'stopped', lastSeq: 0 }, 'other')).toBe(400)
   expect(await complete({ ended: 'stopped', lastSeq: 1.5 })).toBe(400)
@@ -134,18 +129,7 @@ test('a track record is checked', async () => {
   expect(await status(call(`/api/s/${sessionId}/tracks`, secret, { method: 'POST', body: 'not json' }))).toBe(400)
 })
 
-test('the host token and browser secrets open only their own doors', async () => {
-  const hostRoutes: [string, string][] = [
-    ['POST', ''],
-    ['POST', `/${sessionId}/takes`],
-    ['POST', `/${sessionId}/takes/${takeId}/stop`],
-    ['POST', `/${sessionId}/finish`],
-    ['DELETE', `/${sessionId}`],
-  ]
-  for (const token of [secret, 'wrong', '']) {
-    for (const [method, path] of hostRoutes)
-      expect([method, path, await status(call(`/host/api/sessions${path}`, token, { method }))]).toEqual([method, path, 401])
-  }
+test('only a browser secret opens the upload routes', async () => {
   for (const token of [HOST, 'wrong', '']) {
     expect(await put({ token })).toBe(401)
     expect(await register({}, token)).toBe(401)
@@ -157,7 +141,7 @@ test('a whole take over HTTP ends in a manifest', async () => {
   await register({ trackId: 'cam', kind: 'cam' })
   await put()
   await put({ track: 'cam', text: 'video' })
-  expect(await status(host(`/${sessionId}/takes/${takeId}/stop`))).toBe(200)
+  expect(await env.SESSIONS.getByName(sessionId).stopTake(takeId)).toEqual({ ok: true })
   expect(await complete({ ended: 'stopped', lastSeq: 0 })).toBe(200)
   expect(await complete({ trackId: 'cam', kind: 'cam', ended: 'stopped', lastSeq: 0 }, 'cam')).toBe(200)
   const { objects } = await env.BUCKET.list({ prefix: 'ready/' })

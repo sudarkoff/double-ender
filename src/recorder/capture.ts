@@ -42,7 +42,9 @@ export class Capture {
   #lastWallMs = 0
   #started = false
   #finished = false
-  #stopping = false
+  /** What to report at the end. Nobody has asked for it to stop yet. */
+  #ending: Exclude<Ended, null> = 'interrupted'
+  #asked = false
   #stalled = false
   #timer: ReturnType<typeof setTimeout> | undefined
 
@@ -76,9 +78,10 @@ export class Capture {
   }
 
   /** Resolves once the last chunk has been handled and the end reported. */
-  stop(): Promise<void> {
+  stop(ended: Exclude<Ended, null> = 'stopped'): Promise<void> {
     if (this.#recorder.state !== 'inactive') {
-      this.#stopping = true
+      this.#asked = true
+      this.#ending = ended
       this.#recorder.stop()
     } else if (!this.#started) {
       this.#onStop()
@@ -140,9 +143,8 @@ export class Capture {
     if (this.#finished) return
     this.#finished = true
     clearTimeout(this.#timer)
-    const ended = this.#stopping ? 'stopped' : 'interrupted'
-    if (ended === 'interrupted') this.#alert('interrupted')
-    this.#enqueue(() => this.#o.onEnd(ended, this.#lastSeq))
+    if (!this.#asked) this.#alert('interrupted')
+    this.#enqueue(() => this.#o.onEnd(this.#ending, this.#lastSeq))
     void this.#queue.then(() => this.#ended.resolve())
   }
 }

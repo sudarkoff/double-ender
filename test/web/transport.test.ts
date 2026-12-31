@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest'
-import { httpTransport } from '../../web/transport.ts'
-import { chunk, track } from './fixtures.ts'
+import { httpTransport } from '../../web/lib/transport.ts'
+import { chunk, track } from '../recorder/fixtures.ts'
 
 function setup(answer: () => Promise<Response>) {
   const requests: { url: string; init: RequestInit }[] = []
   const transport = httpTransport({
     base: 'https://x.test',
-    secret: (sessionId) => `secret of ${sessionId}`,
+    secret: (t) => `secret of ${t.participantId}`,
     fetch: (url, init) => {
       requests.push({ url: String(url), init: init! })
       return answer()
@@ -39,7 +39,7 @@ test('a chunk is sent to its address with its details', async () => {
     method: 'PUT',
     signal,
     headers: {
-      Authorization: 'Bearer secret of s1', 'X-Sha256': 'ab', 'X-Start-Ms': '1', 'X-End-Ms': '2',
+      Authorization: 'Bearer secret of p1', 'X-Sha256': 'ab', 'X-Start-Ms': '1', 'X-End-Ms': '2',
     },
   })
 })

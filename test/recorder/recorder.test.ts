@@ -41,6 +41,7 @@ async function setup(answer: UploadResult | Promise<UploadResult> = 'sent') {
     store,
     transport,
     clock: () => 1000,
+    clockCheck: () => ({ offsetMs: 7, roundTripMs: 9 }),
     locks: {
       request: (name: string, held: () => Promise<void>) => {
         locks.push(name)
@@ -74,6 +75,7 @@ test('start records cam and mic from the same audio track, on disk and locked fi
   expect(tracks.map((t) => t.kind).sort()).toEqual(['cam', 'mic'])
   expect(locks.sort()).toEqual(tracks.map((t) => `double-ender:${t.trackId}`).sort())
   expect(tracks.every((t) => t.startedAtMs === 1000 && t.mimeType.endsWith(';actual') && t.participantId === 'p1')).toBe(true)
+  expect(tracks.map((t) => t.clock)).toEqual(Array(2).fill({ offsetMs: 7, roundTripMs: 9 }))
   expect(tracks.find((t) => t.kind === 'cam')?.settings).toEqual({ video: { fake: 'video' }, audio: { fake: 'audio' } })
 })
 
@@ -225,4 +227,12 @@ test('recording goes on when the track record cannot be written', async () => {
   await settle()
   expect(sent).toContain('mic 0')
   expect(alerts.map((a) => a.type)).toEqual(['disk-full'])
+})
+
+test('leaving for another browser ends the tracks as interrupted, without an alarm', async () => {
+  const { recorder, store, alerts, start } = await setup(new Promise<UploadResult>(() => {}))
+  await start()
+  await recorder.stop('interrupted')
+  expect((await store.tracks()).map((t) => t.ended)).toEqual(['interrupted', 'interrupted'])
+  expect(alerts).toEqual([])
 })
