@@ -38,6 +38,8 @@ export class Capture {
   readonly #ended = Promise.withResolvers<void>()
   #queue: Promise<void> = Promise.resolve()
   #lastSeq = -1
+  /** When start() was called. That is where the file begins. The start event comes 30 to 110 ms later. */
+  #startedAtMs = 0
   #lastEndMs = 0
   #lastWallMs = 0
   #started = false
@@ -70,7 +72,8 @@ export class Capture {
   }
 
   start(): void {
-    this.#lastEndMs = this.#o.clock()
+    this.#startedAtMs = this.#o.clock()
+    this.#lastEndMs = this.#startedAtMs
     this.#lastWallMs = this.#wall()
     this.#recorder.start(SLICE_MS)
     this.#started = true
@@ -114,9 +117,7 @@ export class Capture {
   }
 
   #onStart(): void {
-    const startedAtMs = this.#o.clock()
-    this.#lastEndMs = startedAtMs
-    this.#enqueue(() => this.#o.onStart(startedAtMs, this.#recorder.mimeType))
+    this.#enqueue(() => this.#o.onStart(this.#startedAtMs, this.#recorder.mimeType))
   }
 
   #onData(blob: Blob): void {

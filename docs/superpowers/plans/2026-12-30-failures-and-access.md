@@ -74,7 +74,7 @@
 - [ ] A guest who opens the link of a deleted session loses the copy too.
 - [ ] A take whose later tracks are registered after it was done is done again. Test: `tracks that come after a reload are cleaned up as well`.
 
-### Task 5: The new screens (needs approved mockups)
+### Task 5: The new screens (needs approved mockups, in a pull request of its own)
 
 **Files:** `src/shared/protocol.ts`, `src/worker/session.ts`, `web/host.ts`, `web/guest.ts`, `web/lib/*.ts`; tests beside them
 

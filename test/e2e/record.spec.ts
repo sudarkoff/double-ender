@@ -39,6 +39,10 @@ test('two people, two takes, from a new session to all done', async () => {
   const times = ['George', 'Sam'].map((person) => beepTime(first!.tracks(person, 'mic')[0]!))
   console.log('beep apart by', times[0]! - times[1]!, 'ms')
   expect(Math.abs(times[0]! - times[1]!)).toBeLessThan(50)
+  // The shared time must also be the true one, or the picture is out of step with the sound.
+  const late = times.map((ms) => ms - beep)
+  console.log('beep late by', late, 'ms')
+  for (const ms of late) expect(Math.abs(ms)).toBeLessThan(30)
 
   await host.goto(`${URL}/host`)
   await expect(host.locator('.sessions li').filter({ has: host.locator(`a[href$="${sessionId}"]`) })).toContainText('Complete')

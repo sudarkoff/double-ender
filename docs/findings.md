@@ -27,6 +27,12 @@ These are automated 15 to 30-second recordings against a local Worker. No real c
 
 **Three uploads at once can stall a slow line.** The spec sends three video chunks at a time after Stop and gives each 120 seconds. Below about 0.6 Mbps none of them finishes, and all three start over forever. The uploader now drops to one at a time after a timeout and gives that chunk longer.
 
+**A recording begins when `start()` is called, not at the start event.** The spec took the time from the event. In 8 takes with a beep and a flash at known times, the picture began within one frame of the call and the microphone within 14 ms, while the events came 33 to 109 ms after it. The recorder now uses the time of the call. Takes made before this fix have a `startedAtMs` that is too late by that much, and by a different amount for each track.
+
+**The sound inside a cam file is about 40 ms late.** Chrome doesn't mark the silence that its AAC encoder puts first. The picture is right.
+
+**A full disk closes Chrome's local database.** The write fails with `DataError`, and every later access fails until the page opens the database again, which the recorder now does. With no space at all it can't be opened, not even to read, until some space is free. `navigator.storage.estimate()` never shows how much is free.
+
 **The clock may pause during sleep on a Mac.** `performance.now()` might stop while the computer sleeps, which would hide the gap and shift later times. The recorder now compares it with the wall clock. This was not tested on a sleeping Mac.
 
 ## Still to measure
