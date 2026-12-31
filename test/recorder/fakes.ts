@@ -67,11 +67,17 @@ export class FakeStream {
 }
 
 /** Lets real async work, such as hashing, finish while timers are fake. */
+/** Lets everything that is under way in this thread finish. */
+export async function turns(count = 20) {
+  for (let i = 0; i < count; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+
 /** Some tests stop the clock. */
 const realNow = performance.now.bind(performance)
 
-export async function settle(turns = 20) {
-  // Hashing happens on another thread, which can take a while on a busy computer.
+/** Also waits for hashing, which happens on another thread and can take a while on a busy computer. */
+export async function settle() {
   const until = realNow() + 15
-  for (let i = 0; i < turns || realNow() < until; i++) await new Promise((resolve) => setImmediate(resolve))
+  do await turns()
+  while (realNow() < until)
 }
