@@ -232,6 +232,37 @@ test('a long title without spaces stays inside a narrow window', async () => {
   expect(await host.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 })
 
+/** How much of each camera's picture can be seen, from 0 to 1. */
+const seen = (page: Page) => page.locator('.tile video').evaluateAll((videos) => (videos as HTMLVideoElement[]).map((v) => {
+  const { width, height } = v.parentElement!.getBoundingClientRect()
+  const [box, picture] = [width / height, v.videoWidth / v.videoHeight]
+  return getComputedStyle(v).objectFit === 'contain' ? 1 : Math.min(box / picture, picture / box)
+}))
+
+test('every screen shows all that the camera sees, in windows of any shape', async () => {
+  const everything = async (page: Page, name: string) => {
+    for (const [shape, size] of Object.entries({ wide: { width: 1500, height: 620 }, normal: { width: 1280, height: 800 }, narrow: { width: 700, height: 1000 } })) {
+      await page.setViewportSize(size)
+      await expect.poll(async () => (await seen(page)).filter((part) => !(part > 0.99)), `${name}, ${shape}`).toEqual([])
+      expect(await seen(page)).not.toEqual([])
+      await snap(page, `whole-${name}-${shape}`)
+    }
+  }
+  const { host } = await newSession('Sam')
+  await button(host, 'Set up camera and mic').click()
+  await expect(button(host, 'Join')).toBeEnabled()
+  await everything(host, 'setup')
+  await button(host, 'Join').click()
+  await expect(line(host, 'George')).toContainText('Ready')
+  await everything(host, 'ready')
+  await record(host)
+  await everything(host, 'recording')
+  // The small picture in the corner shows everything too.
+  await host.locator('.tile').evaluate((tile) => tile.classList.add('corner'))
+  await everything(host, 'corner')
+  await button(host, 'Stop').click()
+})
+
 test('a camera that slows down is told to the guest and the host, and a reload fixes it', async () => {
   const { host, guest } = await startCall(async (browser) => void await browser.addInitScript(() => {
     const devices = navigator.mediaDevices
