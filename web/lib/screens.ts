@@ -157,6 +157,8 @@ interface SetupOptions {
   heading: string
   button: string
   /** Shown above everything else. */
+  /** Two people may share this computer, each with their own microphone. */
+  canBeTwo?: boolean
   top?: HTMLElement
   /** Shown under the button. */
   extra?: HTMLElement
@@ -164,7 +166,7 @@ interface SetupOptions {
 }
 
 /** Choosing and checking the camera and microphone. */
-export function setupScreen({ call, heading, button, top, extra, updateExtra }: SetupOptions): Screen {
+export function setupScreen({ call, heading, button, canBeTwo, top, extra, updateExtra }: SetupOptions): Screen {
   const devices: Devices = {
     headphones: call.member?.headphones ?? true,
     ...(call.member?.camera && { camera: call.member.camera }),
@@ -172,8 +174,13 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
   }
   const notice = h('p', { className: 'notice', role: 'alert' })
   const preview = h('div', { className: 'tile preview' })
-  const level = progressBar('bar meter')
+  const meters = [progressBar('bar meter'), progressBar('bar meter')] as const
+  const sides = [h('span', { className: 'name' }, 'Your mic'), h('span', { className: 'name' }, 'Right')] as const
+  sides[1].hidden = meters[1].element.hidden = true
   const levelText = h('span', { className: 'hint' })
+  const levels = h('div', { className: 'levels' }, sides[0], meters[0].element, sides[1], meters[1].element, levelText)
+  const same = h('p', { className: 'aside' }, 'Left and right are the same sound. That’s fine for one person. If two people are on two mics, their voices can’t be separated later.')
+  same.hidden = true
   const camera = h('select')
   const microphone = h('select')
   let known = call.me?.name ?? ''
@@ -203,9 +210,16 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
     stopLevel()
     setText(notice, '')
     preview.replaceChildren(selfView(stream), h('div', { className: 'who' }, 'You'))
-    stopLevel = watchLevel(stream, (db) => {
-      level.set(Math.max(0, Math.min(100, ((db + 60) / 60) * 100)), 'Microphone level')
-      setText(levelText, LEVELS[levelHint(db)])
+    stopLevel = watchLevel(stream, ({ peaks, isPair, isSame }) => {
+      peaks.forEach((db, i) => {
+        const label = isPair ? `${i ? 'Right' : 'Left'} microphone level` : 'Microphone level'
+        meters[i]!.set(Math.max(0, Math.min(100, ((db + 60) / 60) * 100)), label)
+      })
+      levels.classList.toggle('pair', isPair)
+      setText(sides[0], isPair ? 'Left' : 'Your mic')
+      sides[1].hidden = meters[1].element.hidden = !isPair
+      setText(levelText, LEVELS[levelHint(Math.max(...peaks))])
+      same.hidden = !(canBeTwo && isPair && isSame)
     })
     const all = await navigator.mediaDevices.enumerateDevices()
     for (const [select, kind, track] of [
@@ -272,7 +286,7 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
     element: h('main', {},
       top,
       h('div', { className: 'split' },
-        h('div', { className: 'stack' }, preview, h('div', { className: 'row' }, h('span', { className: 'name' }, 'Your mic'), level.element, levelText)),
+        h('div', { className: 'stack' }, preview, levels, same),
         h('div', { className: 'stack' },
           h('h1', {}, heading),
           notice,
