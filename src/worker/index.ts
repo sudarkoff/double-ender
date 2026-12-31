@@ -164,6 +164,19 @@ async function browserRoute(request: Request, env: Env, path: string[]): Promise
   }
 }
 
+const PAGE_HEADERS = {
+  // A guest's address holds their token.
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-cache',
+}
+
+async function page(request: Request, env: Env, name: 'host' | 'guest'): Promise<Response> {
+  const built = await env.ASSETS.fetch(new Request(new URL(`/${name}`, request.url)))
+  return new Response(built.body, { status: built.status, headers: { ...Object.fromEntries(built.headers), ...PAGE_HEADERS } })
+}
+
 export default {
   async fetch(request, env): Promise<Response> {
     try {
@@ -171,6 +184,10 @@ export default {
       if (area === 'host' && path[0] === 'api') return await hostRoute(request, env, path.slice(1))
       if (area === 'guest' && path[0] === 'api') return await guestRoute(request, env, path.slice(1))
       if (area === 'api') return await browserRoute(request, env, path)
+      if (request.method === 'GET') {
+        if (area === '') return Response.redirect(new URL('/host', request.url).href)
+        if ((area === 'host' || area === 'guest') && path.length <= 1) return await page(request, env, area)
+      }
       throw new HttpError(404, 'Not found')
     } catch (error) {
       if (error instanceof HttpError) return new Response(error.message, { status: error.status })

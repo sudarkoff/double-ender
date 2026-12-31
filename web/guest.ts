@@ -1,0 +1,163 @@
+import '@fontsource-variable/schibsted-grotesk'
+import './style.css'
+import { CONSENT } from '../src/shared/protocol.ts'
+import { Call, isSupported } from './lib/call.ts'
+import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
+import { findMembership, forgetMembership, type Membership, saveMembership } from './lib/membership.ts'
+import { clockText } from './lib/progress.ts'
+import { saveCopies, setupScreen, tile, unsupported } from './lib/screens.ts'
+import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
+
+interface Invite {
+  sessionId: string
+  hostName: string
+  guestName: string
+  ended: boolean
+}
+
+const token = location.pathname.split('/')[2] ?? ''
+const stage = new Stage()
+const badLink = () => message('calm', 'This link doesn’t work', 'Ask the person who invited you for a new one.')
+const deleted = () => message('calm', 'This recording was deleted', 'There is nothing left to do. You can close this page.')
+
+async function start(): Promise<void> {
+  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this link in Chrome or Edge', unsupported))
+  let member = findMembership(token.split('.')[0]!, 'guest')
+  const answer = await fetch(`/guest/api/${token}`)
+  if (answer.status === 410) return stage.show('deleted', deleted)
+  // A link that was replaced still brings back someone who has already joined.
+  if (!answer.ok && !member) return stage.show('bad-link', badLink)
+  const invite: Invite = answer.ok
+    ? await answer.json()
+    : { sessionId: member!.sessionId, hostName: member!.hostName ?? 'your host', guestName: member!.guestName ?? '', ended: false }
+  const { hostName } = invite
+
+  const call = await Call.open(() => render())
+  const header = () => h('div', { className: 'name' }, `A conversation with ${hostName}`)
+
+  async function agree(): Promise<void> {
+    const response = await fetch(`/guest/api/${token}/join`, { method: 'POST', body: JSON.stringify({ consentTextVersion: CONSENT.version }) })
+    if (!response.ok) throw new Error(`${response.status}`)
+    const { sessionId, participantId, secret } = (await response.json()) as Membership
+    member = { sessionId, participantId, secret, role: 'guest', hostName, guestName: invite.guestName }
+    saveMembership(member)
+    call.connect(member)
+  }
+
+  const screens: Record<ReturnType<typeof guestScreen>, () => Screen> = {
+    consent() {
+      const box = h('input', { type: 'checkbox' })
+      const notice = h('p', { className: 'notice', role: 'alert' })
+      const go = action('Turn on camera and mic', 'main', agree, () => setText(notice, 'We can’t reach the server. Check your connection and try again.'))
+      const hint = h('p', { className: 'hint' }, 'Tick the box to go on.')
+      const check = () => {
+        go.disabled = !box.checked
+        hint.hidden = box.checked
+      }
+      box.onchange = check
+      check()
+      return {
+        tone: 'calm',
+        title: 'Is it OK to record you?',
+        element: h('main', {}, header(), h('div', { className: 'split' },
+          h('div', { className: 'stack' },
+            h('h1', {}, `Hi ${invite.guestName}. First, is it OK to record you?`),
+            h('label', { className: 'consent' }, box, h('span', {}, CONSENT.text)),
+            notice, h('div', {}, go), hint),
+          h('div', { className: 'tile preview off' }, 'Your camera and microphone are off. They turn on after you agree.'))),
+      }
+    },
+    connecting: () => message('calm', 'Connecting', 'If this takes long, check your internet connection.'),
+    setup: () => setupScreen({ call, heading: 'Look and sound OK?', button: `Join ${hostName}` }),
+    waiting: () => callScreen(false),
+    recording: () => callScreen(true),
+    uploading() {
+      const bar = progressBar()
+      const [sent, left] = [h('strong'), h('span')]
+      const stuck = saveCopies(call, hostName)
+      return {
+        tone: 'uploading',
+        title: 'Keep this open',
+        element: h('main', {},
+          h('h1', { className: 'state' }, 'Keep this open'),
+          h('p', { className: 'lead' }, `The recording is over. Your computer is still sending it to ${hostName}. You can use other apps in the meantime.`),
+          stuck.element,
+          h('div', { className: 'stack push' },
+            h('div', { className: 'row between' }, sent, left), bar.element,
+            h('p', {}, 'Keep your laptop open and plugged in. If this tab closes, open the same link again and it will pick up where it left off.'))),
+        update() {
+          stuck.update()
+          bar.set(call.percentSent, 'Sent')
+          setText(sent, `${call.percentSent}% sent`)
+          setText(left, call.online ? minutesText(call.timeLeft.minutes()) : 'No connection. It goes on when you’re back online')
+        },
+      }
+    },
+    done() {
+      const text = h('p', { className: 'lead' })
+      const stuck = saveCopies(call, hostName)
+      return {
+        tone: 'done',
+        title: 'All done',
+        element: h('main', {}, h('h1', { className: 'state' }, 'All done,', h('br'), 'you can close this'), text, stuck.element),
+        update() {
+          stuck.update()
+          setText(text, call.me?.done
+            ? `${hostName} has your whole recording. Thank you, ${invite.guestName}.`
+            : `${hostName} has everything this computer could send. Thank you, ${invite.guestName}.`)
+        },
+      }
+    },
+    over: () => message('calm', 'This call is over', 'Nothing was recorded on this computer. You can close this page.'),
+    elsewhere: () => message('calm', 'You joined in another window',
+      'This one has stopped. Leave it open until you see “All done” in the other window.',
+      h('div', {}, action('Join here instead', 'main', () => location.reload(), console.error))),
+    deleted,
+    'bad-link': badLink,
+  }
+
+  function callScreen(recording: boolean): Screen {
+    const time = h('div', { className: 'time' })
+    const notice = h('p', { className: 'notice', role: 'status' })
+    return {
+      tone: recording ? 'recording' : 'calm',
+      title: recording ? 'Recording' : 'You’re in',
+      element: h('main', {},
+        h('div', { className: 'row between' }, h('h1', { className: 'live' }, recording ? 'Recording' : 'You’re in, not recording yet'), time),
+        notice,
+        h('div', { className: 'tiles' }, tile(hostName), tile('You', call.media, 'corner')),
+        h('p', {}, recording ? `Keep this tab open. Want something left out? Just tell ${hostName}.` : `Keep this tab open. ${hostName} starts the recording.`)),
+      update() {
+        const take = call.state?.take
+        if (recording && take) setText(time, clockText(call.clock.now() - take.startedAtMs))
+        // While the line works, the host sees any trouble and can deal with it.
+        setText(notice, call.online ? '' : [
+          recording ? 'You’re offline. You’re still being recorded, and we’re reconnecting.' : 'You’re offline. We’re reconnecting.',
+          call.trouble && TROUBLES[call.trouble],
+        ].filter(Boolean).join(' '))
+      },
+    }
+  }
+
+  function render(): void {
+    const name = guestScreen({
+      member: member !== undefined,
+      joined: call.joined,
+      recording: call.takeId !== null,
+      pending: call.pending,
+      ended: call.state?.ended ?? invite.ended,
+      me: call.rejoining ? undefined : call.me,
+      closed: call.closed,
+    })
+    if (name === 'bad-link' && member) forgetMembership(member)
+    stage.show(name === 'waiting' || name === 'recording' ? `${name} ${call.media?.id}` : name, screens[name])
+  }
+
+  if (member) call.connect(member)
+  render()
+}
+
+start().catch((error) => {
+  console.error(error)
+  stage.show('failed', () => message('calm', 'We can’t reach the server', 'Check your internet connection and reload this page.'))
+})

@@ -98,3 +98,14 @@ test('links and browser secrets open no host route', async () => {
     for (const [method, path] of routes)
       expect([method, path, await status(call(`/host/api/sessions${path}`, wrong, { method }))]).toEqual([method, path, 401])
 })
+
+test('pages keep the link to themselves', async () => {
+  const { token, sessionId } = await newSession()
+  for (const path of [`/guest/${token}`, '/host', `/host/${sessionId}`]) {
+    const response = await exports.default.fetch(new Request(`https://x.test${path}`))
+    expect([path, response.status, response.headers.get('Referrer-Policy')]).toEqual([path, 200, 'no-referrer'])
+    expect(await response.text()).toContain('<script')
+  }
+  const home = await exports.default.fetch(new Request('https://x.test/', { redirect: 'manual' }))
+  expect(home.headers.get('Location')).toBe('https://x.test/host')
+})

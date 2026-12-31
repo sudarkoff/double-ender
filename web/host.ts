@@ -1,0 +1,312 @@
+import '@fontsource-variable/schibsted-grotesk'
+import './style.css'
+import type { Person, SessionState, Summary } from '../src/shared/protocol.ts'
+import { Call, isSupported } from './lib/call.ts'
+import { describePerson, describeSession, joinNames, minutesText } from './lib/describe.ts'
+import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
+import { clockText, TimeLeft } from './lib/progress.ts'
+import { keyed, peopleKey, saveCopies, setupScreen, tile, unsupported } from './lib/screens.ts'
+import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
+
+interface Invite {
+  participantId: string
+  name: string
+  token: string
+}
+
+class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, text: string) {
+    super(text)
+    this.status = status
+  }
+}
+
+const stage = new Stage()
+
+async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(`/host/api/sessions${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${localStorage.getItem('hostToken') ?? ''}` },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  })
+  if (!response.ok) throw new HttpError(response.status, await response.text())
+  return response.json() as Promise<T>
+}
+
+// The server keeps only a hash of each link, so this browser remembers them.
+const linkKey = (participantId: string) => `link:${participantId}`
+const saveLink = (participantId: string, token: string) => localStorage.setItem(linkKey(participantId), `${location.origin}/guest/${token}`)
+
+/** Copies a guest's link. If it was made on another computer, a new one replaces it. */
+async function copyLink(sessionId: string, person: Person, button: HTMLButtonElement): Promise<void> {
+  if (!localStorage.getItem(linkKey(person.id)))
+    saveLink(person.id, (await api<{ token: string }>(`/${sessionId}/invites/${person.id}`, 'POST')).token)
+  await navigator.clipboard.writeText(localStorage.getItem(linkKey(person.id))!)
+  const text = button.textContent!
+  setText(button, 'Copied')
+  setTimeout(() => setText(button, text), 2000)
+}
+
+const field = (text: string, input: HTMLInputElement) => h('label', { className: 'field' }, h('span', {}, text), input)
+
+/** Asks for the host's token. Cloudflare Access will take its place. */
+function askForToken(): void {
+  const input = h('input', { type: 'password', name: 'token', required: true })
+  const form = h('form', { className: 'stack' }, field('Host token', input), h('div', {}, h('button', { className: 'main' }, 'Sign in')))
+  form.onsubmit = (event) => {
+    event.preventDefault()
+    localStorage.setItem('hostToken', input.value.trim())
+    location.reload()
+  }
+  const wrong = localStorage.getItem('hostToken') ? 'That token wasn’t accepted.' : 'Paste your host token to go on.'
+  stage.show('token', () => message('calm', 'Sign in', wrong, form))
+}
+
+function sessionList(sessions: Summary[]): Screen {
+  const rows = sessions.map((s) => {
+    const { text, tone } = describeSession(s)
+    return h('li', {},
+      h('a', { href: `/host/${s.sessionId}` }, s.title),
+      h('time', {}, new Date(s.createdAtMs).toLocaleDateString('en', { month: 'long', day: 'numeric' })),
+      h('span', { className: 'badge', data: { tone } }, text))
+  })
+  return {
+    tone: 'calm',
+    title: 'Sessions',
+    element: h('main', {},
+      h('div', { className: 'row between' }, h('h1', {}, 'Sessions'),
+        action('New session', 'main', () => stage.show('new', newSession), console.error)),
+      rows.length ? h('ul', { className: 'sessions' }, ...rows) : h('p', { className: 'lead' }, 'Make a session for your first episode, then send your guest their link.')),
+  }
+}
+
+function newSession(): Screen {
+  const title = h('input', { name: 'title', required: true, maxLength: 200, placeholder: 'Sam, on running a team' })
+  const guests = h('input', { name: 'guests', required: true, placeholder: 'Sam' })
+  const hostName = h('input', { name: 'host', required: true, maxLength: 80, value: localStorage.getItem('hostName') ?? '' })
+  const notice = h('p', { className: 'notice', role: 'alert' })
+  const create = h('button', { className: 'main' }, 'Create session')
+  const form = h('form', { className: 'stack' },
+    field('What is it about?', title), field('Who are your guests? Put a comma between names', guests), field('Your name, as guests will see it', hostName),
+    notice, h('div', {}, create))
+  form.onsubmit = async (event) => {
+    event.preventDefault()
+    create.disabled = true
+    try {
+      localStorage.setItem('hostName', hostName.value)
+      const names = guests.value.split(',').map((name) => name.trim()).filter(Boolean)
+      const made = await api<{ sessionId: string; invites: Invite[] }>('', 'POST', { title: title.value, hostName: hostName.value, guests: names })
+      for (const { participantId, token } of made.invites) saveLink(participantId, token)
+      location.href = `/host/${made.sessionId}`
+    } catch (error) {
+      console.error(error)
+      setText(notice, error instanceof HttpError && error.status === 400
+        ? 'Check the names. There can be up to 10 guests, with up to 80 letters each.'
+        : 'We can’t reach the server. Check your connection and try again.')
+      create.disabled = false
+    }
+  }
+  return { tone: 'calm', title: 'New session', element: h('main', {}, h('h1', {}, 'New session'), form) }
+}
+
+async function openSession(sessionId: string): Promise<void> {
+  let member = findMembership(sessionId, 'host')
+  if (!member) {
+    member = { ...(await api<Pick<Membership, 'participantId' | 'secret'>>(`/${sessionId}/join`, 'POST')), sessionId, role: 'host' }
+    saveMembership(member)
+  }
+  const call = await Call.open(() => render())
+  const remaining = new TimeLeft()
+  const me = () => call.me
+  const guests = () => call.state?.people.filter((p) => p.role === 'guest') ?? []
+
+  /** The buttons that copy the guests' links. */
+  function links() {
+    const element = h('div', { className: 'row' })
+    const show = keyed(element)
+    return {
+      element,
+      update: () => show(guests().map((g) => g.id).join(), () => guests().map((g) => {
+        const button: HTMLButtonElement = action(`Copy ${g.name}’s link`, 'quiet', () => copyLink(sessionId, g, button), () => setText(button, 'Couldn’t copy. Try again'))
+        return button
+      })),
+    }
+  }
+
+  /** One line for each person. */
+  function peopleList() {
+    const element = h('ul', { className: 'people' })
+    const show = keyed(element)
+    return {
+      element,
+      update() {
+        const { state } = call
+        if (!state) return
+        const lines = state.people.map((p) => ({ name: p.name, ...describePerson(p, state) }))
+        show(JSON.stringify(lines), () => lines.map(({ name, what, upload }) =>
+          h('li', {}, h('span', { className: 'name' }, name), h('span', { className: 'what' }, what), h('span', {}, upload))))
+      },
+    }
+  }
+
+  const offline = () => h('p', { className: 'notice', role: 'status' })
+  const showOffline = (element: HTMLElement, text: string) => setText(element, call.online ? '' : text)
+
+  function setup(): Screen {
+    const stop = action('Stop the recording', 'quiet', () => call.command('stop'), console.error)
+    return setupScreen({
+      call,
+      heading: 'Look and sound OK?',
+      button: 'Join',
+      extra: stop,
+      updateExtra: () => void (stop.hidden = !call.state?.take),
+    })
+  }
+
+  function ready(): Screen {
+    const tiles = h('div', { className: 'tiles' })
+    const showTiles = keyed(tiles)
+    const [copy, people, notice] = [links(), peopleList(), offline()]
+    const record = h('button', { type: 'button', className: 'main record huge' }, 'Record')
+    record.onclick = () => call.command('start')
+    const end = action('End the call', 'quiet', () => call.command('end'), console.error)
+    return {
+      tone: 'calm',
+      title: 'Ready to record',
+      element: h('main', {},
+        h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state?.title ?? ''), h('div', { className: 'row' }, copy.element, end)),
+        notice, tiles, h('div', { className: 'row' }, people.element, record)),
+      update() {
+        copy.update()
+        people.update()
+        showTiles(peopleKey(guests()), () => [tile(me()?.name ?? 'You', call.media), ...guests().filter((g) => g.connected).map((g) => tile(g.name))])
+        record.disabled = !call.online || !me()?.ready
+        showOffline(notice, 'You’re offline. We’re reconnecting.')
+      },
+    }
+  }
+
+  function recording(): Screen {
+    const time = h('div', { className: 'time' })
+    const tiles = h('div', { className: 'tiles' })
+    const showTiles = keyed(tiles)
+    const [people, notice] = [peopleList(), offline()]
+    const stop = h('button', { type: 'button', className: 'main huge' }, 'Stop')
+    stop.onclick = () => {
+      stop.disabled = true
+      call.command('stop')
+      setText(stop, 'Stopping')
+    }
+    let side = localStorage.getItem('view') === 'side'
+    const view = (text: string, isSide: boolean) => {
+      const button = h('button', { type: 'button' }, text)
+      button.onclick = () => {
+        side = isSide
+        localStorage.setItem('view', side ? 'side' : 'large')
+        render()
+      }
+      return button
+    }
+    const names = guests().filter((g) => g.connected)
+    const large = view(names.length === 1 ? `${names[0]!.name} large` : 'Guests large', false)
+    const beside = view('Side by side', true)
+    return {
+      tone: 'recording',
+      title: 'Recording',
+      element: h('main', {},
+        h('div', { className: 'row between' }, h('h1', { className: 'live' }, 'Recording'),
+          h('div', { className: 'row' }, h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), time)),
+        notice, tiles, h('div', { className: 'row' }, people.element, stop)),
+      update() {
+        people.update()
+        const take = call.state?.take
+        if (take) setText(time, clockText(call.clock.now() - take.startedAtMs))
+        large.setAttribute('aria-pressed', String(!side))
+        beside.setAttribute('aria-pressed', String(side))
+        const others = guests().filter((g) => g.connected)
+        showTiles(`${side} ${peopleKey(others)}`, () => {
+          const mine = tile(me()?.name ?? 'You', call.media, side || others.length === 0 ? '' : 'corner')
+          const theirs = others.map((g) => tile(g.name))
+          return side ? [mine, ...theirs] : [...theirs, mine]
+        })
+        showOffline(notice, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.')
+      },
+    }
+  }
+
+  function after(): Screen {
+    const [heading, text] = [h('h1', { className: 'state' }), h('p', { className: 'lead' })]
+    const [copy, notice, stuck] = [links(), offline(), saveCopies(call, 'your editor')]
+    const bars = h('div', { className: 'stack' })
+    const showBars = keyed(bars)
+    const finish = action('Finish with what’s here', 'quiet', () => api(`/${sessionId}/finish`, 'POST'), () => setText(notice, 'That didn’t work. Try again.'))
+    return {
+      tone: !done() ? 'uploading' : badge() === 'Complete' ? 'done' : 'calm',
+      title: done() ? 'All here' : 'Uploading',
+      element: h('main', {}, heading, text, notice, stuck.element,
+        h('div', { className: 'stack push' }, bars,
+          h('div', { className: 'row' }, action('Record another take', 'main', () => call.command('reopen'), console.error), copy.element, finish,
+            h('a', { href: '/host' }, 'All sessions')))),
+      update() {
+        const state = call.state!
+        const waiting = state.people.filter((p) => !p.done)
+        const names = joinNames(waiting.map((p) => (p.role === 'host' ? 'your computer' : p.name)))
+        copy.update()
+        stuck.update()
+        finish.hidden = done()
+        setText(heading, done() ? (badge() === 'Complete' ? 'Everything is here' : badge()) : waiting.length ? `Waiting for ${names}` : 'Almost there')
+        setText(text, done()
+          ? state.takes.length ? `${state.takes.length === 1 ? 'The take is' : 'Every take is'} ready for your editing agent.` : 'The call is over.'
+          : waiting.some((p) => p.role === 'guest' && !p.connected)
+            ? 'Someone left before their upload was done. Send them the same link again, to open in the same browser.'
+            : 'The uploads are still going. Keep this page open until your own is done.')
+        const total = state.people.reduce((sum, p) => sum + p.chunks - p.stored, 0)
+        remaining.add(call.clock.local(), total)
+        const people = state.people.filter((p) => p.chunks > 0).map((p) => ({ name: p.name, percent: p.done ? 100 : Math.min(99, Math.floor((100 * p.stored) / p.chunks)), done: p.done }))
+        const left = minutesText(remaining.minutes()).toLowerCase()
+        showBars(JSON.stringify([people, left]), () => people.map(({ name, percent, done }) => {
+          const bar = progressBar()
+          bar.set(percent, name)
+          return h('div', {}, h('div', { className: 'row between' }, h('strong', {}, name), h('span', {}, done ? 'Everything is here' : [`${percent}%`, left].filter(Boolean).join(', '))), bar.element)
+        }))
+        if (!call.online) showOffline(notice, 'You’re offline. We’re reconnecting.')
+      },
+    }
+  }
+
+  const badge = () => describeSession({ ...call.state!, createdAtMs: 0, chunks: 0, stored: 0 }).text
+  /** Every take has its manifest. */
+  const done = () => call.pending === 0 && isSettled(call.state)
+
+  function render(): void {
+    const { state } = call
+    if (call.closed === 'deleted') return stage.show('deleted', () => message('calm', 'This session was deleted', 'Its files are gone.', h('a', { href: '/host' }, 'All sessions')))
+    if (call.takeId) return stage.show(`recording ${call.takeId} ${call.media?.id}`, recording)
+    if (call.closed) return stage.show('elsewhere', () => message('calm', 'You opened this in another window', 'This one has stopped, and the other one goes on.', h('div', {}, action('Use this one instead', 'main', () => location.reload(), console.error))))
+    if (!state || call.rejoining) return stage.show('connecting', () => message('calm', 'Connecting', 'If this takes long, check your internet connection.'))
+    if (state.ended) return stage.show(`after ${done()}`, after)
+    stage.show(call.joined ? `ready ${call.media?.id}` : 'setup', call.joined ? ready : setup)
+  }
+
+  call.connect(member)
+  render()
+}
+
+const isSettled = (state: SessionState | undefined) => state !== undefined && state.takes.every((t) => t.status !== 'waiting')
+
+async function start(): Promise<void> {
+  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this in Chrome or Edge', unsupported))
+  const sessionId = location.pathname.split('/')[2]
+  if (sessionId) return openSession(sessionId)
+  const sessions = await api<Summary[]>('')
+  stage.show('sessions', () => sessionList(sessions))
+}
+
+start().catch((error) => {
+  console.error(error)
+  if (error instanceof HttpError && error.status === 401) return askForToken()
+  if (error instanceof HttpError && [404, 410].includes(error.status))
+    return stage.show('missing', () => message('calm', 'This session doesn’t exist', 'It may have been deleted.', h('a', { href: '/host' }, 'All sessions')))
+  stage.show('failed', () => message('calm', 'We can’t reach the server', 'Check your internet connection and reload this page.'))
+})

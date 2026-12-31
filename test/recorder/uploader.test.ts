@@ -181,6 +181,9 @@ test('401 for one session leaves the others uploading', async () => {
   uploader.finish(await record({ trackId: 'new', sessionId: 'new' }))
   await settle()
   expect(alerts).toEqual([{ type: 'auth', sessionId: 'old' }])
+  // Nothing more will happen for the old one, so nobody has to wait for it.
+  expect(uploader.pending).toBe(0)
+  await uploader.idle()
   expect(calls).toEqual(['register old', 'register new', 'put new 0', 'put new 1', 'complete new 1'])
 })
 

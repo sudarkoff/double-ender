@@ -86,9 +86,10 @@ export class Uploader {
     return this.#live().reduce((sum, t) => sum + t.items.reduce((n, i) => n + (i.bytes?.byteLength ?? 0), 0), 0)
   }
 
-  /** Requests still to be made: one per chunk, and one per unfinished track. */
+  /** Requests still to be made: one per chunk, and one per unfinished track. Those of a paused session aren't counted. */
   get pending(): number {
-    return this.#live().reduce((sum, t) => sum + t.items.length + (t.finishing ? 1 : 0), 0)
+    const tracks = this.#live().filter((t) => !this.#paused.has(t.track.sessionId))
+    return tracks.reduce((sum, t) => sum + t.items.length + (t.finishing ? 1 : 0), 0)
   }
 
   add(track: TrackRecord): void {
