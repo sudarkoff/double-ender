@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
 import { type BrowserContext, expect, type Page } from '@playwright/test'
 import { button, end, fetchTakes, heading, joinAsGuest, newSession, probe, record, SECONDS, snap, startCall, test } from './helpers.ts'
 
@@ -117,4 +120,46 @@ test('the call comes back by itself after 20 seconds without a network', async (
   await guestBrowser.setOffline(false)
   await expectCall(guest, 'George')
   await expectCall(host, 'Sam')
+})
+
+/** The real bucket of the backups, also when the Worker runs on this computer. */
+function backups() {
+  const env = parseEnv(readFileSync(process.env.CALL_ENV!, 'utf8'))
+  const request = (path: string, ...args: string[]) => execFileSync('curl', [
+    '--silent', '--show-error', '--fail', '--aws-sigv4', 'aws:amz:auto:s3', '--header', 'x-amz-content-sha256: UNSIGNED-PAYLOAD', '--config', '-', ...args,
+    `https://${env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com/double-ender-backups${path}`,
+  ], { encoding: 'utf8', input: `user = "${env.BACKUP_ACCESS_KEY_ID}:${env.BACKUP_SECRET_ACCESS_KEY}"` })
+  return {
+    list: (prefix: string) => [...request(`?list-type=2&prefix=${encodeURIComponent(prefix)}`).matchAll(/<Key>(.*?)<\/Key>/g)].map((m) => m[1]!),
+    download: (key: string, file: string) => request(`/${key}`, '--output', file),
+    remove: (key: string) => request(`/${key}`, '--request', 'DELETE'),
+  }
+}
+
+test('each take has a backup of the call in the bucket, also when they follow each other closely', async ({}, info) => {
+  const { host, guest, sessionId } = await startCall(watchSound)
+  await expectCall(host, 'Sam')
+  await record(host, guest)
+  await host.waitForTimeout(20 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await record(host, guest)
+  await host.waitForTimeout(20 * SECONDS)
+  await expect(host.getByText('The backup of the call isn’t running')).toHaveCount(0)
+  await button(host, 'Stop').click()
+  await end(host, guest)
+  const bucket = backups()
+  const videos = () => bucket.list(`call/${sessionId}/`).filter((key) => key.endsWith('.mp4'))
+  await expect.poll(videos, { timeout: 100_000, intervals: [3000] }).toHaveLength(2)
+  console.log(bucket.list(`call/${sessionId}/`))
+  for (const [i, key] of videos().entries()) {
+    const file = info.outputPath(`backup-${i}.mp4`)
+    bucket.download(key, file)
+    const [streams, seconds] = [probe('stream=codec_type,width,height', file), Number(probe('format=duration', file))]
+    console.log(streams.split(/\s+/), seconds)
+    expect(streams).toContain('video')
+    expect(streams).toContain('audio')
+    expect(seconds).toBeGreaterThan(8)
+  }
+  for (const key of bucket.list(`call/${sessionId}/`)) bucket.remove(key)
 })
