@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Store } from '../../src/recorder/store.ts'
 import type { Alert, ChunkMeta, TrackRecord, Transport, UploadResult } from '../../src/recorder/types.ts'
 import { Uploader } from '../../src/recorder/uploader.ts'
-import { settle } from './fakes.ts'
+import { turns as settle } from './fakes.ts'
 import { chunk, track } from './fixtures.ts'
 
 const body = (n = 1) => new ArrayBuffer(n)

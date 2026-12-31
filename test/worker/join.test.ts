@@ -2,7 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { exports } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import type { Summary } from '../../src/shared/protocol.ts'
-import { call, guestJoin, host, json, type Member, newSession, status } from './client.ts'
+import { call, connect, guestJoin, host, json, type Member, newSession, status } from './client.ts'
 
 const lookUp = (token: string) => exports.default.fetch(new Request(`https://x.test/guest/api/${token}`))
 
@@ -125,4 +125,21 @@ test('a body that does not say how long it is is cut off at the limit', async ()
   const request = new Request(`https://x.test/guest/api/${token}/join`, { method: 'POST', body, duplex: 'half' } as RequestInit)
   expect(await status(exports.default.fetch(request))).toBe(413)
   expect(sent).toBeLessThan(1024 * 1024)
+})
+
+test('the host is told which link works, and guests are not', async () => {
+  const { sessionId, token, host: george, guest } = await newSession()
+  const [page, sam] = [await connect(george), await connect(guest)]
+  const start = async (link: string) => {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(link.split('.')[1]))
+    return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 8)
+  }
+  const links = async (p: typeof page) => (await p.state()).people.map((person) => person.link)
+  expect(await links(page)).toEqual([null, await start(token)])
+  expect(await links(sam)).toEqual([null, null])
+  const invite = `/${sessionId}/invites/${guest.participantId}`
+  const renewed = await json<{ token: string }>(host(invite))
+  await expect.poll(() => links(page)).toEqual([null, await start(renewed.token)])
+  await host(invite, 'DELETE')
+  await expect.poll(() => links(page)).toEqual([null, null])
 })

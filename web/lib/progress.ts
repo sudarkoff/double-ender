@@ -23,6 +23,25 @@ export class TimeLeft {
   }
 }
 
+const LONG_MS = 5 * 60_000
+/** A tab in the background is woken once a minute. Anything longer was sleep. */
+const SLEPT_MS = 90_000
+
+/** Tells when uploads have made no progress for 5 minutes. */
+export class Standstill {
+  #last = { atMs: 0, left: 0 }
+  #sinceMs = 0
+
+  add(atMs: number, left: number): void {
+    if (left === 0 || left < this.#last.left || this.#last.left === 0 || atMs - this.#last.atMs > SLEPT_MS) this.#sinceMs = atMs
+    this.#last = { atMs, left }
+  }
+
+  get isLong(): boolean {
+    return this.#last.left > 0 && this.#last.atMs - this.#sinceMs >= LONG_MS
+  }
+}
+
 /** 24:16, or 1:01:01 from an hour on. */
 export function clockText(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000))

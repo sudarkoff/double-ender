@@ -78,10 +78,10 @@
 
 **Files:** `src/shared/protocol.ts`, `src/worker/session.ts`, `web/host.ts`, `web/guest.ts`, `web/lib/*.ts`; tests beside them
 
-- [ ] Remove a guest, asked once, and a new link afterwards.
-- [ ] A link that was renewed on another computer isn't copied any more. The host's state carries the first 8 letters of each link's hash.
-- [ ] After 5 minutes in which nothing got through, once the call is over: "Save the video" and "Save the sound", while it goes on trying.
-- [ ] "Sign in again" when Access answers with its login page.
+- [x] Remove a guest, asked once, and a new link afterwards.
+- [x] A link that was renewed on another computer isn't copied any more. The host's state carries the first 8 letters of each link's hash.
+- [x] After 5 minutes in which nothing got through, once the call is over: "Save the video" and "Save the sound", while it goes on trying.
+- [x] "Sign in again" when Access answers with its login page.
 
 ### Task 6: The failure table, row by row
 

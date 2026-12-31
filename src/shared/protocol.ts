@@ -50,6 +50,8 @@ export interface Person {
   done: boolean
   /** Server time up to which their part of the running take has arrived. */
   storedToMs: number | null
+  /** The first letters of the hash of the guest's link. Null when they were removed. Only the host is told. */
+  link: string | null
 }
 
 /** The backup recording of the call during a take. */

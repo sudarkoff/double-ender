@@ -44,6 +44,13 @@ export class Follower {
     return this.#follow()
   }
 
+  /** The person was let in again, and the session starts afresh for them. */
+  comeBack(): void {
+    this.#left = false
+    this.#state = undefined
+    this.#failed = null
+  }
+
   #follow(): Promise<void> {
     this.#work = this.#work.then(() => this.#catchUp()).catch((error) => this.#o.onError(error))
     return this.#work

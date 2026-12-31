@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest'
 import type { Person, SessionState, Summary } from '../../src/shared/protocol.ts'
-import { describePerson, describeSession, guestScreen, joinNames, minutesText } from '../../web/lib/describe.ts'
+import { describePerson, describeSession, guestScreen, joinNames, minutesText, mustSignIn } from '../../web/lib/describe.ts'
 
 const sam: Person = {
   id: 'p', role: 'guest', name: 'Sam', joined: true, connected: true, ready: true, headphones: true, trouble: null,
-  chunks: 0, stored: 0, done: true, storedToMs: null,
+  chunks: 0, stored: 0, done: true, storedToMs: null, link: 'abcd1234',
 }
 const line = (over: Partial<Person>, startedAtMs?: number) => {
   const { what, upload } = describePerson({ ...sam, ...over }, { take: startedAtMs === undefined ? null : { id: 't', startedAtMs } } as SessionState)
@@ -15,6 +15,7 @@ test('what the host reads about a person', () => {
   expect(line({ joined: false, connected: false, ready: false })).toBe('Hasn’t opened the link yet')
   expect(line({ connected: false, ready: false })).toBe('Not here')
   expect(line({ ready: false })).toBe('Setting up')
+  expect(line({ link: null, connected: false, ready: false })).toBe('Removed')
   expect(line({})).toBe('Ready')
   expect(line({ headphones: false })).toBe('Ready, but without headphones, so expect some echo')
   expect(line({ done: false, chunks: 200, stored: 125 })).toBe('Ready | 62% uploaded')
@@ -45,7 +46,7 @@ test('small texts', () => {
 })
 
 test('which screen the guest sees', () => {
-  const view = { member: true, joined: true, recording: false, pending: 0, unsaved: 0, saved: 0, ended: false, wasOver: false, me: { chunks: 5, done: true }, closed: undefined }
+  const view = { member: true, joined: true, recording: false, pending: 0, unsaved: 0, saved: 0, ended: false, wasOver: false, me: { chunks: 5, done: true }, closed: undefined, link: undefined }
   const screen = (over: Partial<Parameters<typeof guestScreen>[0]>) => guestScreen({ ...view, ...over })
   expect(screen({ member: false })).toBe('consent')
   expect(screen({ member: false, ended: true })).toBe('over')
@@ -69,6 +70,29 @@ test('which screen the guest sees', () => {
   expect(screen({ closed: 'taken-over' })).toBe('elsewhere')
   expect(screen({ closed: 'taken-over', recording: true })).toBe('recording')
   expect(screen({ closed: 'deleted' })).toBe('deleted')
-  expect(screen({ closed: 'refused' })).toBe('bad-link')
-  expect(screen({ closed: 'refused', pending: 2 })).toBe('uploading')
+  // The host put them out. What they recorded still counts.
+  const out = (over: object) => screen({ closed: 'refused', link: 'dead', ...over })
+  expect(out({})).toBe('bad-link')
+  expect(out({ pending: 2 })).toBe('uploading')
+  expect(out({ unsaved: 1 })).toBe('save')
+  expect(out({ saved: 1 })).toBe('done')
+  expect(out({ link: undefined })).toBe('connecting')
+  // They have a new link, and need not wait for the old uploads.
+  expect(out({ link: 'works', pending: 2 })).toBe('consent')
+  expect(out({ link: 'works', unsaved: 1 })).toBe('consent')
+  expect(out({ link: 'works', ended: true })).toBe('over')
+  expect(out({ link: 'works', ended: true, pending: 2 })).toBe('uploading')
+})
+
+test('signing in again waits for whatever must not be hidden', () => {
+  const state = (over: object) => ({ take: null, ended: false, ...over }) as SessionState
+  const calm = { isSignedOut: true, takeId: null, pending: 0, state: state({}) }
+  expect(mustSignIn(calm)).toBe(true)
+  expect(mustSignIn({ ...calm, state: undefined })).toBe(true)
+  expect(mustSignIn({ ...calm, isSignedOut: false })).toBe(false)
+  expect(mustSignIn({ ...calm, takeId: 't' })).toBe(false)
+  // The host's own computer isn't recording, but the others are, and Stop must stay in reach.
+  expect(mustSignIn({ ...calm, state: state({ take: { id: 't', startedAtMs: 0 } }) })).toBe(false)
+  expect(mustSignIn({ ...calm, state: state({ ended: true }), pending: 3 })).toBe(false)
+  expect(mustSignIn({ ...calm, state: state({ ended: true }) })).toBe(true)
 })

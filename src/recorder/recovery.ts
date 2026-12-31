@@ -54,18 +54,18 @@ export async function recover(o: RecoverOptions): Promise<TrackRecord[]> {
 }
 
 /**
- * Writes what this computer has of a track into one ordinary file.
+ * Writes what this computer has of a track into one ordinary file. `inMemory` holds chunks that the disk had no room for.
  * Returns the numbers of the chunks that are missing from it.
  */
-export async function saveCopy(store: Store, trackId: string, out: WritableStream<Uint8Array>): Promise<number[]> {
+export async function saveCopy(store: Store, trackId: string, out: WritableStream<Uint8Array>, inMemory: ReadonlyMap<number, ArrayBuffer> = new Map()): Promise<number[]> {
   const missing: number[] = []
   const writer = out.getWriter()
   try {
     const track = (await store.tracks()).find((t) => t.trackId === trackId)
     const lastOnDisk = (await store.chunks(trackId)).at(-1)?.seq ?? -1
-    const lastSeq = Math.max(track?.lastSeq ?? -1, lastOnDisk)
+    const lastSeq = Math.max(track?.lastSeq ?? -1, lastOnDisk, ...inMemory.keys())
     for (let seq = 0; seq <= lastSeq; seq++) {
-      const bytes = await store.bytes(trackId, seq).catch(() => undefined)
+      const bytes = inMemory.get(seq) ?? await store.bytes(trackId, seq).catch(() => undefined)
       if (bytes) await writer.write(new Uint8Array(bytes))
       else missing.push(seq)
     }

@@ -68,7 +68,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .preview { aspect-ratio: 4 / 3; }
 
 .people { flex: 1 1 520px; list-style: none; margin: 0; padding: 0; }
-.people li { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 12px 0; font-size: 19px; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 12px 0; font-size: 19px; }
 .people .name { flex: 0 0 110px; overflow-wrap: anywhere; }
 .people .what { flex: 1 1 220px; }
 

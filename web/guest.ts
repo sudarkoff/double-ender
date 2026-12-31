@@ -3,7 +3,7 @@ import './style.css'
 import { CONSENT } from '../src/shared/protocol.ts'
 import { Call, forgetSession, isSupported } from './lib/call.ts'
 import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
-import { findMembership, forgetMembership, type Membership, saveMembership } from './lib/membership.ts'
+import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
@@ -40,6 +40,18 @@ async function start(): Promise<void> {
   const { hostName } = invite
 
   const call = await Call.open(() => render())
+  /** What the link says since they were put out. */
+  let link: { works: boolean; ended: boolean } | undefined
+  let lastCheckMs = 0
+  function checkLink(): void {
+    if (link || Date.now() - lastCheckMs < 5000) return
+    lastCheckMs = Date.now()
+    fetch(`/guest/api/${token}`).then(async (answer) => {
+      if (answer.ok) link = { works: true, ended: ((await answer.json()) as Invite).ended }
+      else if ([404, 410].includes(answer.status)) link = { works: false, ended: false }
+      render()
+    }).catch(console.error)
+  }
   const play = playOthers(call.live)
   const header = () => h('div', { className: 'name' }, `A conversation with ${hostName}`)
 
@@ -51,6 +63,8 @@ async function start(): Promise<void> {
     const { sessionId, participantId, secret } = (await response.json()) as Membership
     member = { sessionId, participantId, secret, role: 'guest', hostName, guestName: invite.guestName }
     saveMembership(member)
+    link = undefined
+    lastCheckMs = 0
     call.connect(member)
   }
 
@@ -84,22 +98,26 @@ async function start(): Promise<void> {
     uploading() {
       const bar = progressBar()
       const [sent, left] = [h('strong'), h('span')]
+      const lead = h('p', { className: 'lead' }, `The recording is over. Your computer is still sending it to ${hostName}. You can use other apps in the meantime.`)
+      const hint = h('p', {}, 'Keep your laptop open and plugged in. If this tab closes, open the same link again and it will pick up where it left off.')
       const stuck = saveCopies(call, hostName)
       return {
         tone: 'uploading',
         title: 'Keep this open',
         element: h('main', {},
           h('h1', { className: 'state' }, 'Keep this open'),
-          h('p', { className: 'lead' }, `The recording is over. Your computer is still sending it to ${hostName}. You can use other apps in the meantime.`),
+          lead,
           stuck.element,
           h('div', { className: 'stack push' },
             h('div', { className: 'row between' }, sent, left), bar.element,
-            h('p', {}, 'Keep your laptop open and plugged in. If this tab closes, open the same link again and it will pick up where it left off.'))),
+            hint)),
         update() {
           stuck.update()
           bar.set(call.percentSent, 'Sent')
           setText(sent, `${call.percentSent}% sent`)
-          setText(left, call.online ? minutesText(call.timeLeft.minutes()) : 'No connection. It goes on when you’re back online')
+          const isFailing = call.failing.length > 0
+          lead.hidden = hint.hidden = isFailing
+          setText(left, call.online ? (isFailing ? 'Trying again' : minutesText(call.timeLeft.minutes())) : 'No connection. It goes on when you’re back online')
         },
       }
     },
@@ -179,6 +197,8 @@ async function start(): Promise<void> {
 
   function render(): void {
     play()
+    const isOut = call.closed === 'refused'
+    if (isOut) checkLink()
     const name = guestScreen({
       member: member !== undefined,
       joined: call.joined,
@@ -187,15 +207,11 @@ async function start(): Promise<void> {
       unsaved: call.unsaved,
       saved: call.stuck.size - call.unsaved,
       wasOver: call.wasOver,
-      ended: call.state?.ended ?? invite.ended,
+      ended: isOut ? (link?.ended ?? false) : (call.state?.ended ?? invite.ended),
       me: call.rejoining ? undefined : call.me,
       closed: call.closed,
+      link: link && (link.works ? 'works' : 'dead'),
     })
-    if (name === 'bad-link' && member) {
-      forgetMembership(member)
-      // They were put out and then got this new link, so they are asked again.
-      if (found) return location.reload()
-    }
     const details = name === 'waiting' || name === 'recording' ? call.media?.id : name === 'elsewhere' ? call.pending > 0 : ''
     stage.show(`${name} ${details}`, screens[name])
   }

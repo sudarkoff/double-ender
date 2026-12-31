@@ -92,7 +92,7 @@ type TrackRow = {
   stored: number
   stored_to_ms: number | null
 }
-type PersonRow = { id: string; role: Person['role']; name: string; headphones: number; joined: number }
+type PersonRow = { id: string; role: Person['role']; name: string; headphones: number; joined: number; link: string | null }
 type SessionRow = { id: string; title: string; created_at_ms: number; ended: number; deleted: number; ended_at_ms: number | null; /** When it was last opened again, or someone last came into the call. */ active_at_ms: number | null }
 
 /** What a socket remembers while the object sleeps. */
@@ -186,7 +186,9 @@ export class Session extends DurableObject<Env> {
   async renewInvite(participantId: string): Promise<Answer<{ token: string }>> {
     const token = random()
     const changed = this.#setInvite(participantId, await sha256(token))
-    return changed.ok ? { ok: true, token } : changed
+    if (!changed.ok) return changed
+    this.#broadcast('host')
+    return { ok: true, token }
   }
 
   /** Puts the guest out. Their browser can only finish uploading what it had already recorded. */
@@ -580,9 +582,10 @@ export class Session extends DurableObject<Env> {
     const sockets = this.#sockets().filter((socket) => to === 'everyone' || attachment(socket).role === 'host')
     if (sockets.length === 0) return
     const state = this.#state('')
+    const forGuests: SessionState = { ...state, backup: 'off', people: state.people.map((p) => ({ ...p, link: null })) }
     for (const socket of sockets) {
       const { participantId, role } = attachment(socket)
-      send(socket, { type: 'state', state: { ...state, you: participantId, backup: role === 'host' ? state.backup : 'off' } })
+      send(socket, { type: 'state', state: { ...(role === 'host' ? state : forGuests), you: participantId } })
     }
   }
 
@@ -594,7 +597,7 @@ export class Session extends DurableObject<Env> {
     const inTake = new Set(this.#sql.exec<{ k: string }>("SELECT take_id || '/' || participant_id AS k FROM take_people").toArray().map((r) => r.k))
     const sockets = new Map(this.#sockets().map((s) => [attachment(s).participantId, attachment(s)]))
     const people = this.#sql
-      .exec<PersonRow>("SELECT id, role, name, headphones, (role = 'host' OR consent_at_ms IS NOT NULL) AS joined FROM participants ORDER BY rowid")
+      .exec<PersonRow>("SELECT id, role, name, headphones, (role = 'host' OR consent_at_ms IS NOT NULL) AS joined, substr(invite_hash, 1, 8) AS link FROM participants ORDER BY rowid")
       .toArray()
       .map((p): Person => {
         const mine = tracks.filter((t) => t.participant_id === p.id)
@@ -621,6 +624,7 @@ export class Session extends DurableObject<Env> {
           stored: cams.reduce((n, t) => n + t.stored, 0),
           done: takes.filter((t) => t !== running && inTake.has(`${t.id}/${p.id}`)).every(isIn),
           storedToMs: Math.min(...arrived) || null,
+          link: p.link,
         }
       })
     return {
