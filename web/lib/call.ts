@@ -1,5 +1,6 @@
 import { type Alert, Recorder, recover, saveCopy, ServerClock, Store, type TrackRecord } from '../../src/recorder/index.ts'
 import type { Command, SessionState, Trouble } from '../../src/shared/protocol.ts'
+import { clearOldFiles, openFile } from './browser.ts'
 import { Follower } from './follower.ts'
 import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
@@ -8,12 +9,6 @@ import { forgetMembership, forgetMemberships, type Membership, saveMembership, s
 import { Standstill, TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
-
-declare global {
-  interface Window {
-    showSaveFilePicker(options: { suggestedName: string }): Promise<{ createWritable(): Promise<WritableStream<Uint8Array>> }>
-  }
-}
 
 /** Connecting usually takes a second or two, and that needs no message. */
 const CALL_DOWN_MS = 5000
@@ -120,6 +115,7 @@ export class Call {
   static async open(onChange: () => void): Promise<Call> {
     const call = new Call(await Store.open(), onChange)
     await call.#recover()
+    void clearOldFiles().catch(console.error)
     addEventListener('beforeunload', (event) => {
       if (call.takeId || call.pending > 0) event.preventDefault()
     })
@@ -247,8 +243,9 @@ export class Call {
 
   async save(track: TrackRecord): Promise<void> {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
-    const file = await window.showSaveFilePicker({ suggestedName })
-    const missing = await saveCopy(this.#store, track.trackId, await file.createWritable(), this.#recorder.uploader.inMemory(track.trackId))
+    const file = await openFile(suggestedName)
+    const missing = await saveCopy(this.#store, track.trackId, file.out, this.#recorder.uploader.inMemory(track.trackId))
+    await file.done()
     if (this.stuck.has(track.trackId)) this.stuck.set(track.trackId, { ...track, isSaved: true })
     else if (missing.length === 0) this.#savedEarly.add(track.trackId)
     else this.hasGap = true
@@ -389,10 +386,4 @@ export class Call {
 export async function forgetSession(sessionId: string): Promise<void> {
   forgetMemberships(sessionId)
   await (await Store.open()).deleteSession(sessionId)
-}
-
-/** This page needs Chrome's recorder, and a computer that stays awake. */
-export function isSupported(): boolean {
-  const { userAgentData } = navigator as { userAgentData?: { mobile: boolean; brands: { brand: string }[] } }
-  return userAgentData !== undefined && !userAgentData.mobile && userAgentData.brands.some((b) => b.brand === 'Chromium')
 }

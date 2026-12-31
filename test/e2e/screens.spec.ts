@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
+import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, probe, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
 const row = (host: Page, sessionId: string) => host.locator('.sessions li').filter({ has: host.locator(`a[href="/host/${sessionId}"]`) })
@@ -109,6 +109,11 @@ test('an upload that keeps failing for 5 minutes offers the files, and still goe
   })
   await button(guest, 'Save the video').click()
   await expect(button(guest, 'Save the video again')).toBeVisible()
+  // Safari has no window for saving, so there it is a download.
+  await guest.evaluate(() => void (window.showSaveFilePicker = undefined))
+  const [download] = await Promise.all([guest.waitForEvent('download'), button(guest, 'Save the sound').click()])
+  expect(download.suggestedFilename()).toMatch(/^mic_.+\.webm$/)
+  expect(Number(probe('stream=codec_type', await download.path()).split('\n').filter((t) => t === 'audio').length)).toBe(1)
   await guest.unroute('**/chunks/**')
   await heading(guest, /All done/)
   await expect(guest.getByText('George has your whole recording')).toBeVisible()

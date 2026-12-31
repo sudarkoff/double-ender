@@ -19,7 +19,7 @@ That's all double-ender does. It records the call reliably and hands over the fi
 - **Picks up where it left off.** After a crash or a lost connection, opening the same link uploads whatever is missing.
 - **Tells your agent when it's ready.** When a recording is complete, a manifest appears in storage. It lists every file and when each one started, so your agent can line them up.
 
-Guests open a link in Chrome or Edge. They don't install anything or create an account.
+Guests open a link in Chrome, Edge or Safari. They don't install anything or create an account.
 
 ## What it leaves to other tools
 

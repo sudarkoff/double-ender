@@ -1,11 +1,12 @@
 import type { TrackRecord } from '../../src/recorder/types.ts'
 import type { Person } from '../../src/shared/protocol.ts'
+import { isSafari } from './browser.ts'
 import { type Call, isAbort } from './call.ts'
 import type { LiveCall } from './live.ts'
 import { type Devices, type Level, levelHint, watchLevel } from './media.ts'
 import { action, h, progressBar, type Screen, setText } from './ui.ts'
 
-export const unsupported = 'This needs an up-to-date Chrome or Edge on a laptop or desktop computer.'
+export const unsupported = 'This needs an up-to-date Chrome, Edge or Safari on a laptop or desktop computer.'
 
 const LEVELS: Record<Level, string> = {
   silent: 'We can’t hear you',
@@ -16,7 +17,10 @@ const LEVELS: Record<Level, string> = {
 
 export function mediaError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : ''
-  if (name === 'NotAllowedError') return 'Your browser is blocking the camera or microphone. Click the icon at the left of the address bar, allow both, and try again.'
+  if (name === 'NotAllowedError') {
+    const where = isSafari() ? 'In the Safari menu at the top of the screen, open the settings for this website' : 'Click the icon at the left of the address bar'
+    return `Your browser is blocking the camera or microphone. ${where}, allow both, and try again.`
+  }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'We can’t find a camera and a microphone. Plug them in and try again.'
   if (name === 'NotReadableError') return 'Another app is using your camera or microphone. Close it and try again.'
   return 'Something went wrong. Reload the page and try again.'

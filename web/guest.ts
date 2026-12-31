@@ -1,7 +1,8 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
 import { CONSENT } from '../src/shared/protocol.ts'
-import { Call, forgetSession, isSupported } from './lib/call.ts'
+import { isSupported } from './lib/browser.ts'
+import { Call, forgetSession } from './lib/call.ts'
 import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText } from './lib/progress.ts'
@@ -22,7 +23,7 @@ const badLink = () => message('calm', 'This link doesn’t work', 'Ask the perso
 const deleted = () => message('calm', 'This recording was deleted', 'There is nothing left to do. You can close this page.')
 
 async function start(): Promise<void> {
-  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this link in Chrome or Edge', unsupported))
+  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this link in another browser', unsupported))
   const answer = await fetch(`/guest/api/${token}`)
   if (answer.status === 410) {
     stage.show('deleted', deleted)

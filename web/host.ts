@@ -1,7 +1,8 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
 import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
-import { Call, isSupported } from './lib/call.ts'
+import { isSupported } from './lib/browser.ts'
+import { Call } from './lib/call.ts'
 import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, timeText, totalLength } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText, TimeLeft } from './lib/progress.ts'
@@ -510,7 +511,7 @@ async function openSession(sessionId: string): Promise<void> {
 const isSettled = (state: SessionState | undefined) => state !== undefined && state.takes.every((t) => t.status !== 'waiting')
 
 async function start(): Promise<void> {
-  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this in Chrome or Edge', unsupported))
+  if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this in another browser', unsupported))
   const sessionId = location.pathname.split('/')[2]
   if (sessionId) return openSession(sessionId)
   const sessions = await api<Summary[]>('')
