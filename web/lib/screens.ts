@@ -74,6 +74,7 @@ export function playOthers(live: LiveCall): () => void {
 /** What to say when the call or its backup is in trouble. The recording comes first, so being offline does too. */
 export function callNotice(call: Call, offline: string): string {
   if (!call.online) return offline
+  if (call.isSlow) return 'Your camera has slowed down. Reload this page to fix it. The recording so far is safe.'
   if (call.isCallDown) return 'You can’t see or hear each other yet. We’re connecting the call. Recording works either way.'
   return call.state?.backup === 'failed' ? 'The backup of the call isn’t running. The real recording is fine.' : ''
 }

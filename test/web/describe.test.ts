@@ -22,6 +22,8 @@ test('what the host reads about a person', () => {
   expect(line({ storedToMs: 1_301_000 }, 1000)).toBe('Sound and picture are being saved | Uploaded to 21:40')
   expect(line({}, 1000)).toBe('Sound and picture are being saved')
   expect(line({ trouble: 'cam-dropped' }, 1000)).toBe('Memory is full, so the picture stopped. Sound goes on')
+  expect(line({ trouble: 'slow-camera' }, 1000)).toBe('Sam’s camera has slowed down. Ask them to reload the page')
+  expect(line({ trouble: 'slow-camera', role: 'host', name: 'George' }, 1000)).toBe('Your camera has slowed down. Reload this page to fix it')
   expect(line({ connected: false, ready: false, storedToMs: 5000 }, 1000)).toBe('Lost contact. Their computer goes on recording | Uploaded to 0:04')
 })
 

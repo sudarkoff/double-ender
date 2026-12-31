@@ -7,6 +7,8 @@ import type { SessionState } from '../../src/shared/protocol.ts'
 import { Call, forgetSession } from '../../web/lib/call.ts'
 import { FakeMediaRecorder, FakeStream, FakeTrack } from '../recorder/fakes.ts'
 import { track } from '../recorder/fixtures.ts'
+import { fragment, header } from '../recorder/mp4.ts'
+import { callNotice } from '../../web/lib/screens.ts'
 
 const sdk = vi.hoisted(() => ({ init: async (_: object): Promise<object> => ({}) }))
 vi.mock('@cloudflare/realtimekit', () => ({ default: { init: (options: object) => sdk.init(options) } }))
@@ -437,4 +439,30 @@ test('a page that was put out leaves the secret of a newer one alone', async () 
   saved.set('member:p', newer)
   call.backToSetup()
   expect(saved.get('member:p')).toBe(newer)
+})
+
+test('a camera that slows down is told to the person and the host, until it is over or the take is', async () => {
+  const call = await inCall()
+  const told = () => socket.sent.filter((m) => m.type === 'trouble').map((m) => m.trouble)
+  const cam = () => recorders.filter((r) => r.options.videoBitsPerSecond).at(-1)!
+  const warning = 'Your camera has slowed down. Reload this page to fix it. The recording so far is safe.'
+  state(take('t1'))
+  await expect.poll(() => recorders.length).toBe(2)
+  for (const r of recorders) r.begin()
+  cam().data(header())
+  cam().data(fragment(4, 5))
+  await expect.poll(told).toEqual(['slow-camera'])
+  expect(callNotice(call, 'offline')).toBe(warning)
+  // Reloading needs a connection, so that comes first.
+  call.online = false
+  expect(callNotice(call, 'offline')).toBe('offline')
+  call.online = true
+  cam().data(fragment(4, 120))
+  await expect.poll(told).toEqual(['slow-camera', null])
+  expect(callNotice(call, 'offline')).not.toBe(warning)
+  cam().data(fragment(4, 5))
+  await expect.poll(told).toEqual(['slow-camera', null, 'slow-camera'])
+  state()
+  await expect.poll(told).toEqual(['slow-camera', null, 'slow-camera', null])
+  expect(call.isSlow).toBe(false)
 })

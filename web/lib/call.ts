@@ -34,6 +34,8 @@ export class Call {
   takeId: string | null = null
   /** The last thing that went wrong on this computer. */
   trouble: Trouble | null = null
+  /** The recorded picture is far too slow at the moment. Any other trouble matters more. */
+  isSlow = false
   /** Tracks that the server won't take in full. The person can save and send them by hand. */
   readonly stuck = new Map<string, TrackRecord & { isSaved?: boolean }>()
   readonly timeLeft = new TimeLeft()
@@ -76,6 +78,11 @@ export class Call {
       locks: navigator.locks,
       onSeq: (trackId, seq) => this.#socket?.reportSeq(trackId, seq),
       onAlert: (alert) => void this.#alert(alert).catch(console.error),
+      onSlow: (isSlow) => {
+        // The last pieces are read after the take is over.
+        this.isSlow = isSlow && this.takeId !== null
+        this.#tellTrouble()
+      },
       onTakeDone: (sessionId, takeId) => {
         // All of it is in, so what went wrong on the way no longer matters.
         for (const t of this.stuck.values()) if (t.takeId === takeId) this.stuck.delete(t.trackId)
@@ -100,6 +107,8 @@ export class Call {
       isLive,
       onChange: (takeId) => {
         this.takeId = takeId
+        this.isSlow = false
+        this.#tellTrouble()
         if (takeId) this.#setTrouble(null)
         else void this.#checkDevices()
         this.#onChange()
@@ -202,7 +211,7 @@ export class Call {
       },
     })
     // It may have started while an earlier recording was being picked up.
-    this.#socket.setTrouble(this.trouble)
+    this.#tellTrouble()
   }
 
   /** Opens the camera and microphone, or changes to others. */
@@ -343,7 +352,11 @@ export class Call {
 
   #setTrouble(trouble: Trouble | null): void {
     this.trouble = trouble
-    this.#socket?.setTrouble(trouble)
+    this.#tellTrouble()
+  }
+
+  #tellTrouble(): void {
+    this.#socket?.setTrouble(this.trouble ?? (this.isSlow ? 'slow-camera' : null))
     this.#onChange()
   }
 

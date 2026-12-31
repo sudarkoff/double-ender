@@ -2,7 +2,7 @@ import type { ToServer } from '../shared/protocol.ts'
 
 const MAX_LENGTH = 4096
 const COMMANDS = ['start', 'stop', 'end', 'reopen']
-const TROUBLES = ['stall', 'interrupted', 'disk-full', 'write-failed', 'read-failed', 'cam-dropped', 'conflict', 'refused', 'auth']
+const TROUBLES = ['stall', 'interrupted', 'disk-full', 'write-failed', 'read-failed', 'cam-dropped', 'conflict', 'refused', 'auth', 'slow-camera']
 
 /** Reads what a browser sent, or nothing if it isn't a message we know. */
 export function readMessage(data: string | ArrayBuffer): ToServer | undefined {

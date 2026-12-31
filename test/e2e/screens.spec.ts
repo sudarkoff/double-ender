@@ -224,3 +224,43 @@ test('a long title without spaces stays inside a narrow window', async () => {
   await host.locator('h1').evaluate((h1) => void (h1.textContent = 'x'.repeat(200)))
   expect(await host.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 })
+
+test('a camera that slows down is told to the guest and the host, and a reload fixes it', async () => {
+  const { host, guest } = await startCall(async (browser) => void await browser.addInitScript(() => {
+    const devices = navigator.mediaDevices
+    const original = devices.getUserMedia.bind(devices)
+    const pace = Object.assign(window, { framesPerSecond: 30 })
+    devices.getUserMedia = async (constraints) => {
+      const stream = await original(constraints)
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
+      const context = canvas.getContext('2d')!
+      const draw = () => {
+        context.fillStyle = `hsl(${(performance.now() / 20) % 360} 60% 50%)`
+        context.fillRect(0, 0, 1280, 720)
+        setTimeout(draw, 1000 / pace.framesPerSecond)
+      }
+      draw()
+      return new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...stream.getAudioTracks()])
+    }
+  }))
+  const warning = guest.getByText('Your camera has slowed down. Reload this page to fix it. The recording so far is safe.')
+  const sam = line(host, 'Sam')
+  await record(host, guest)
+  await host.waitForTimeout(9 * SECONDS)
+  await expect(warning).toBeHidden()
+  await guest.evaluate(() => Object.assign(window, { framesPerSecond: 2 }))
+  await expect(warning).toBeVisible({ timeout: 30 * SECONDS })
+  await expect(sam).toContainText('Sam’s camera has slowed down. Ask them to reload the page')
+  await expect(line(host, 'George')).toContainText('Sound and picture are being saved')
+  await snap(guest, 'guest-slow')
+  await snap(host, 'host-slow')
+  await guest.reload()
+  await heading(guest, 'Recording')
+  await expect(sam).toContainText('Sound and picture are being saved')
+  await expect(warning).toBeHidden()
+  await button(host, 'Stop').click()
+  await button(host, 'End the call').click()
+  await heading(guest, /All done/)
+  // The reload may have cost the piece that was being recorded, but nothing else.
+  await expect(host.getByText('The take is ready.')).toBeVisible({ timeout: 60 * SECONDS })
+})
