@@ -106,12 +106,12 @@ function sessionList(sessions: Summary[]): Screen {
 
 function newSession(): Screen {
   const title = h('input', { name: 'title', required: true, maxLength: 200, placeholder: 'Sam, on running a team' })
-  const guests = h('input', { name: 'guests', required: true, placeholder: 'Sam' })
+  const guests = h('input', { name: 'guests', placeholder: 'Sam' })
   const hostName = h('input', { name: 'host', required: true, maxLength: 80, value: localStorage.getItem('hostName') ?? '' })
   const notice = h('p', { className: 'notice', role: 'alert' })
   const create = h('button', { className: 'main' }, 'Create session')
   const form = h('form', { className: 'stack' },
-    field('What is it about?', title), field('Who are your guests? Put a comma between names', guests), field('Your name, as guests will see it', hostName),
+    field('What is it about?', title), field('Who are your guests? Put a comma between names, or leave this empty if everyone is in the room with you', guests), field('Your name, as guests will see it', hostName),
     notice, h('div', {}, create))
   form.onsubmit = async (event) => {
     event.preventDefault()
@@ -294,7 +294,7 @@ async function openSession(sessionId: string): Promise<void> {
       title: 'Recording',
       element: h('main', {},
         h('div', { className: 'row between' }, h('h1', { className: 'live' }, 'Recording'),
-          h('div', { className: 'row' }, h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), time)),
+          h('div', { className: 'row' }, guests().length > 0 && h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), time)),
         notice, tiles, h('div', { className: 'row' }, people.element, stop)),
       update() {
         people.update()

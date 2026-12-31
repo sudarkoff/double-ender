@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { agree, button, fetchTakes, heading, openPage, record, SECONDS, snap, startCall, test, URL } from './helpers.ts'
+import { agree, button, fetchTakes, heading, newSession, openPage, record, SECONDS, snap, startCall, test, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
 const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
@@ -129,4 +129,22 @@ test('a sign-in that has run out asks to sign in again, but never during a take'
   await button(host, 'Sign in').click()
   // Straight back in the call, and nobody was removed.
   await expect(line(host, 'Sam')).toContainText('Ready')
+})
+
+test('people in one room record without a guest', async () => {
+  const { host, sessionId, links } = await newSession()
+  expect(links).toEqual([])
+  await button(host, 'Join').click()
+  await expect(line(host, 'George')).toContainText('Ready')
+  await record(host)
+  await expect(button(host, 'Side by side')).toHaveCount(0)
+  await snap(host, 'host-alone')
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  await button(host, 'End the call').click()
+  await heading(host, 'Everything is here')
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest).toMatchObject({ status: 'complete', participants: [{ role: 'host' }] })
+  expect(take!.tracks('George', 'mic')).toHaveLength(1)
+  expect(take!.tracks('George', 'cam')).toHaveLength(1)
 })
