@@ -93,7 +93,7 @@ type TrackRow = {
   stored_to_ms: number | null
 }
 type PersonRow = { id: string; role: Person['role']; name: string; headphones: number; joined: number }
-type SessionRow = { id: string; title: string; created_at_ms: number; ended: number; deleted: number; ended_at_ms: number | null; /** When it was last opened again. */ active_at_ms: number | null }
+type SessionRow = { id: string; title: string; created_at_ms: number; ended: number; deleted: number; ended_at_ms: number | null; /** When it was last opened again, or someone last came into the call. */ active_at_ms: number | null }
 
 /** What a socket remembers while the object sleeps. */
 interface Attachment {
@@ -488,7 +488,9 @@ export class Session extends DurableObject<Env> {
       server.close(CLOSED.takenOver)
       return new Response(null, { status: 101, webSocket: client, headers })
     }
-    this.#sql.exec('INSERT OR IGNORE INTO pages VALUES (?, ?)', page, participantId)
+    const isNew = this.#sql.exec('INSERT OR IGNORE INTO pages VALUES (?, ?) RETURNING id', page, participantId).toArray().length > 0
+    // Last night's test take must not end the call that starts this morning.
+    if (isNew) this.#sql.exec('UPDATE session SET active_at_ms = ?', Date.now())
     for (const old of this.#sockets()) if (attachment(old).participantId === participantId) this.#dismiss(old, CLOSED.takenOver)
     this.ctx.acceptWebSocket(server)
     const { role } = this.#sql.exec<{ role: Person['role'] }>('SELECT role FROM participants WHERE id = ?', participantId).one()

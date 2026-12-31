@@ -4,7 +4,7 @@ import { Follower } from './follower.ts'
 import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
-import { forgetMembership, type Membership, saveMembership, secretOf } from './membership.ts'
+import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
 import { TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
@@ -357,9 +357,9 @@ export class Call {
 }
 
 /** Deletes what an earlier page left of a session that no longer exists. */
-export async function forgetSession(member: Membership): Promise<void> {
-  forgetMembership(member)
-  await (await Store.open()).deleteSession(member.sessionId)
+export async function forgetSession(sessionId: string): Promise<void> {
+  forgetMemberships(sessionId)
+  await (await Store.open()).deleteSession(sessionId)
 }
 
 /** This page needs Chrome's recorder, and a computer that stays awake. */

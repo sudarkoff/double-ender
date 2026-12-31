@@ -23,7 +23,10 @@ test('a guest without a network for a long time goes on recording, and nothing i
   for (const kind of ['cam', 'mic'] as const) {
     const tracks = take!.tracks('Sam', kind)
     expect(tracks).toHaveLength(1)
-    expect(tracks[0]!.chunks.length * 4).toBeGreaterThan(OFFLINE + 10)
+    const { chunks, startedAtMs } = tracks[0]!
+    // Chrome sometimes makes a cam chunk of 8 seconds, so count the time and not the chunks.
+    expect(chunks.at(-1)!.endMs - startedAtMs!).toBeGreaterThan((OFFLINE + 10) * SECONDS)
+    for (const [i, chunk] of chunks.slice(1).entries()) expect(chunk.startMs).toBe(chunks[i]!.endMs)
   }
 })
 

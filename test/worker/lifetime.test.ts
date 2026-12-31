@@ -44,15 +44,31 @@ test('a session ends 12 hours after its last take', async () => {
   const made = await newSession()
   await take(made, HOUR)
   await take(made, 2 * HOUR)
+  const page = await connect(made.guest)
   expect(await alarm(made)).toBe(13 * HOUR)
   at(13 * HOUR)
   await runDurableObjectAlarm(made.session)
   expect(await ended(made)).toBe(false)
   expect(await alarm(made)).toBe(14 * HOUR)
   at(14 * HOUR)
-  const page = await connect(made.guest)
   await runDurableObjectAlarm(made.session)
   expect((await page.state()).ended).toBe(true)
+})
+
+test('a test take last night does not end this morning’s call', async () => {
+  const made = await newSession()
+  await take(made)
+  at(11 * HOUR)
+  await connect(made.guest, 'morning')
+  at(12 * HOUR)
+  await runDurableObjectAlarm(made.session)
+  expect(await ended(made)).toBe(false)
+  // The same page coming back after a network failure is not someone new. A forgotten tab must not keep the call open.
+  at(22 * HOUR)
+  await connect(made.guest, 'morning')
+  at(23 * HOUR)
+  await runDurableObjectAlarm(made.session)
+  expect(await ended(made)).toBe(true)
 })
 
 test('it does not end by itself before the first take', async () => {

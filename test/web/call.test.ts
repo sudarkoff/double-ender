@@ -4,8 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Store } from '../../src/recorder/store.ts'
 import { Uploader } from '../../src/recorder/uploader.ts'
 import type { SessionState } from '../../src/shared/protocol.ts'
-import { Call } from '../../web/lib/call.ts'
+import { Call, forgetSession } from '../../web/lib/call.ts'
 import { FakeMediaRecorder, FakeStream, FakeTrack } from '../recorder/fakes.ts'
+import { track } from '../recorder/fixtures.ts'
 
 const sdk = vi.hoisted(() => ({ init: async (_: object): Promise<object> => ({}) }))
 vi.mock('@cloudflare/realtimekit', () => ({ default: { init: (options: object) => sdk.init(options) } }))
@@ -48,7 +49,12 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', () => {})
   vi.stubGlobal('location', { href: 'https://x.test/guest/t' })
   vi.stubGlobal('document', { visibilityState: 'hidden' })
-  vi.stubGlobal('localStorage', { setItem: (k: string, v: string) => saved.set(k, v), getItem: (k: string) => saved.get(k) ?? null, removeItem: (k: string) => saved.delete(k) })
+  const storage = { setItem: (k: string, v: string) => saved.set(k, v), getItem: (k: string) => saved.get(k) ?? null, removeItem: (k: string) => saved.delete(k) }
+  // Like the real one, it lists what is saved as its own keys.
+  vi.stubGlobal('localStorage', new Proxy(storage, {
+    ownKeys: () => [...saved.keys()],
+    getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+  }))
   vi.stubGlobal('fetch', async () => new Response('{}'))
   vi.stubGlobal('navigator', {
     locks: { request: async (_: string, a: unknown, b?: unknown) => ((b ?? a) as (lock: object) => unknown)({}) },
@@ -291,4 +297,21 @@ test('a piece that could not be read for a while need not be saved by hand once 
   await expect.poll(() => call.pending, { timeout: 5000 }).toBe(0)
   await expect.poll(() => call.stuck.size).toBe(0)
   read.mockRestore()
+})
+
+test('a deleted session is forgotten for everyone who shares this browser, even if none of them is known any more', async () => {
+  const store = await Store.open()
+  const left = (trackId: string, sessionId: string) => store.putTrack(track({ trackId, sessionId }))
+  await left('a', 's')
+  await left('b', 'other')
+  const member = (participantId: string, sessionId = 's') => saved.set(`member:${participantId}`, JSON.stringify({ participantId, sessionId }))
+  member('kim')
+  member('sam')
+  member('ann', 'other')
+  await forgetSession('s')
+  expect([...saved.keys()]).toEqual(['member:ann'])
+  expect(await onDisk()).toEqual(['other'])
+  await left('c', 's')
+  await forgetSession('s')
+  expect(await onDisk()).toEqual(['other'])
 })

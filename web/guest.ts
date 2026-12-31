@@ -26,8 +26,7 @@ async function start(): Promise<void> {
   const answer = await fetch(`/guest/api/${token}`)
   if (answer.status === 410) {
     stage.show('deleted', deleted)
-    const left = findMembership(token.split('.')[0]!, 'guest')
-    return left && (await forgetSession(left))
+    return forgetSession(token.split('.')[0]!)
   }
   // A link that was replaced still brings back someone who has already joined.
   const found: Invite | undefined = answer.ok ? await answer.json() : undefined
