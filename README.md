@@ -35,18 +35,23 @@ You need Node, a Cloudflare account and a domain on it.
 
 1. Make two private R2 buckets, `double-ender-recordings` for the recordings and `double-ender-backups` for the backup of the call.
 2. Under Realtime, make a RealtimeKit app. Give it a preset called `speaker` that may send and receive audio and video, with simulcast turned on. Without simulcast the call sends the full camera picture and competes with the uploads.
-3. Make a Cloudflare API token that can edit Realtime, and an R2 token that can read and write only the backup bucket.
-4. Set these with `npx wrangler secret put <name>`:
+3. Give both buckets a lifecycle rule that deletes objects after 90 days: `npx wrangler r2 bucket lifecycle add <bucket> delete-after-90-days --expire-days 90`. A session forgets its guests at the same time.
+4. Under Zero Trust, make a self-hosted Access application for `record.example.com/host`, with one policy that allows only your email address. The guests' pages must stay outside it.
+5. Make a Cloudflare API token that can edit Realtime, and an R2 token that can read and write only the backup bucket.
+6. Set these with `npx wrangler secret put <name>`:
 
 | Name | What it is |
 | --- | --- |
-| `HOST_TOKEN` | A long random password of your choice. You sign in with it. |
+| `ACCESS_TEAM` | `https://<your team>.cloudflareaccess.com` |
+| `ACCESS_AUD` | The audience tag of the Access application |
 | `CF_ACCOUNT_ID` | Your Cloudflare account ID |
 | `REALTIME_APP_ID` | The ID of the RealtimeKit app |
 | `REALTIME_API_TOKEN` | The Cloudflare API token |
 | `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | The R2 token |
 
-5. Run `npm install`, `npm run build` and `npx wrangler deploy --domain record.example.com`, then open `/host` there.
+7. Run `npm install`, `npm run build` and `npx wrangler deploy --domain record.example.com`, then open `/host` there.
+
+To run it without Access, for example on your own computer, set only `HOST_TOKEN` to a long random password and sign in with that.
 
 Without the last five settings it still records, and people have to see and hear each other in another app. Without the last two, only the backup is missing.
 

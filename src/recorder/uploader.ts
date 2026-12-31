@@ -62,6 +62,7 @@ interface Next {
   item?: Item
 }
 
+const takeKey = (t: Pick<TrackRecord, 'sessionId' | 'takeId'>) => `${t.sessionId}/${t.takeId}`
 const lane = (): Lane => ({ parallel: 1, slow: false, held: false, active: 0, failures: 0, timer: undefined })
 
 /** Sends chunks to the server, sound and picture side by side, and never gives up. */
@@ -151,6 +152,7 @@ export class Uploader {
         refusedAlerted: false,
       }
       this.#tracks.set(track.trackId, state)
+      this.#takesDone.delete(takeKey(track))
     }
     state.track = track
     return state
@@ -316,17 +318,16 @@ export class Uploader {
         this.#o.onAlert({ type: 'conflict', trackId: state.track.trackId })
         break
       case 'gone':
-        await this.#forget(state.track.sessionId)
+        await this.forget(state.track.sessionId)
         break
     }
   }
 
   /** The session was deleted on the server, so its local copy goes too. */
-  async #forget(sessionId: string): Promise<void> {
+  async forget(sessionId: string): Promise<void> {
     for (const t of this.#tracks.values()) if (t.track.sessionId === sessionId) t.stopped = true
     try {
-      const takes = (await this.#o.store.tracks()).filter((t) => t.sessionId === sessionId).map((t) => t.takeId)
-      for (const takeId of new Set(takes)) await this.#o.store.deleteTake(sessionId, takeId, { force: true })
+      await this.#o.store.deleteSession(sessionId)
     } catch (error) {
       console.error(error)
     }
@@ -347,7 +348,7 @@ export class Uploader {
       const state = this.#tracks.get(trackId)
       return state?.completed && !state.incomplete
     })
-    const key = `${sessionId}/${takeId}`
+    const key = takeKey({ sessionId, takeId })
     if (!done || this.#takesDone.has(key)) return
     this.#takesDone.add(key)
     this.#o.onTakeDone(sessionId, takeId)

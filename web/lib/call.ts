@@ -4,7 +4,7 @@ import { Follower } from './follower.ts'
 import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
-import { type Membership, saveMembership, secretOf } from './membership.ts'
+import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
 import { TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
@@ -75,8 +75,12 @@ export class Call {
       clockCheck: () => this.clock.check,
       locks: navigator.locks,
       onSeq: (trackId, seq) => this.#socket?.reportSeq(trackId, seq),
-      onAlert: (alert) => void this.#alert(alert),
-      onTakeDone: (sessionId, takeId) => void store.deleteTake(sessionId, takeId).catch(console.error),
+      onAlert: (alert) => void this.#alert(alert).catch(console.error),
+      onTakeDone: (sessionId, takeId) => {
+        // All of it is in, so what went wrong on the way no longer matters.
+        for (const t of this.stuck.values()) if (t.takeId === takeId) this.stuck.delete(t.trackId)
+        void store.deleteTake(sessionId, takeId).catch(console.error)
+      },
     })
     this.#health = new CallHealth((hold) => this.#recorder.uploader.holdCam(hold))
     this.live = new LiveCall({
@@ -168,7 +172,13 @@ export class Call {
       onClosed: (why) => {
         this.closed = why
         this.live.use(null)
-        void this.#follower.leave().then(() => this.#closeDevices())
+        void this.#follower.leave().then(async () => {
+          this.#closeDevices()
+          if (why !== 'deleted') return
+          forgetMembership(member)
+          await this.#recorder.uploader.forget(member.sessionId)
+          this.#onChange()
+        })
         this.#onChange()
       },
     })
@@ -344,6 +354,12 @@ export class Call {
     }
     this.#asking = false
   }
+}
+
+/** Deletes what an earlier page left of a session that no longer exists. */
+export async function forgetSession(sessionId: string): Promise<void> {
+  forgetMemberships(sessionId)
+  await (await Store.open()).deleteSession(sessionId)
 }
 
 /** This page needs Chrome's recorder, and a computer that stays awake. */

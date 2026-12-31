@@ -1,7 +1,7 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
 import { CONSENT } from '../src/shared/protocol.ts'
-import { Call, isSupported } from './lib/call.ts'
+import { Call, forgetSession, isSupported } from './lib/call.ts'
 import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
 import { findMembership, forgetMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText } from './lib/progress.ts'
@@ -24,7 +24,10 @@ const deleted = () => message('calm', 'This recording was deleted', 'There is no
 async function start(): Promise<void> {
   if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this link in Chrome or Edge', unsupported))
   const answer = await fetch(`/guest/api/${token}`)
-  if (answer.status === 410) return stage.show('deleted', deleted)
+  if (answer.status === 410) {
+    stage.show('deleted', deleted)
+    return forgetSession(token.split('.')[0]!)
+  }
   // A link that was replaced still brings back someone who has already joined.
   const found: Invite | undefined = answer.ok ? await answer.json() : undefined
   // Two guests can share a browser, and each has to agree for themselves.

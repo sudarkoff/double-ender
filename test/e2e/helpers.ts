@@ -9,7 +9,7 @@ import type { buildManifest } from '../../src/worker/manifest.ts'
 import { startBucket } from '../tools/bucket.ts'
 
 export const URL = process.env.E2E_URL ?? 'http://localhost:8799'
-const TOKEN = process.env.E2E_TOKEN ?? 'e2e-token'
+export const TOKEN = process.env.E2E_TOKEN ?? 'e2e-token'
 export const SECONDS = 1000
 
 export interface TestWindow {
@@ -28,13 +28,13 @@ export const test = base.extend<{ cleanUp: void }>({
     folder = mkdtempSync(info.outputPath('run-'))
     browsers = []
     await use()
-    await Promise.all(browsers.map((b) => b.close()))
+    await Promise.all(browsers.map((b) => b.close().catch(() => {})))
   }, { auto: true }],
 })
 
 /** A separate Chrome with its own profile, as on another computer. */
-export async function openBrowser(name: string): Promise<BrowserContext> {
-  const browser = await chromium.launchPersistentContext(join(folder, name), {
+export async function openBrowser(name: string, profile = join(folder, name)): Promise<BrowserContext> {
+  const browser = await chromium.launchPersistentContext(profile, {
     channel: 'chrome',
     viewport: { width: 1280, height: 800 },
     args: [
@@ -69,6 +69,12 @@ export async function openBrowser(name: string): Promise<BrowserContext> {
     }
   })
   return browser
+}
+
+/** Ends one of our browsers at once, as a crash or a power cut would. */
+export async function killBrowser(name: string): Promise<void> {
+  // Every process of it has its own profile folder in its command.
+  execFileSync('pkill', ['-9', '-f', `user-data-dir=${join(folder, name)}`])
 }
 
 export async function openPage(browser: BrowserContext, url: string): Promise<Page> {
@@ -106,8 +112,8 @@ export async function agree(guest: Page) {
 /** Changes a browser before any page of a call opens in it. */
 type Prepare = (browser: BrowserContext) => Promise<void>
 
-export async function joinAsGuest(browser: string, link: string, prepare?: Prepare) {
-  const guestBrowser = await openBrowser(browser)
+export async function joinAsGuest(browser: string, link: string, prepare?: Prepare, profile?: string) {
+  const guestBrowser = await openBrowser(browser, profile)
   await prepare?.(guestBrowser)
   const guest = await openPage(guestBrowser, link)
   await agree(guest)

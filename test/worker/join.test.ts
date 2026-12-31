@@ -106,6 +106,8 @@ test('pages keep the link to themselves', async () => {
     expect([path, response.status, response.headers.get('Referrer-Policy')]).toEqual([path, 200, 'no-referrer'])
     expect(await response.text()).toContain('<script')
   }
+  const head = await exports.default.fetch(new Request('https://x.test/host', { method: 'HEAD' }))
+  expect([head.status, await head.text()]).toEqual([200, ''])
   const home = await exports.default.fetch(new Request('https://x.test/', { redirect: 'manual' }))
   expect(home.headers.get('Location')).toBe('https://x.test/host')
 })

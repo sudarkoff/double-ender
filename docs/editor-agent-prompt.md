@@ -63,7 +63,9 @@ ffmpeg -i mic.webm -ar 48000 -c:a pcm_s24le mic.wav
 - `rate` = the file's duration in seconds / `serverSeconds`
 - the shared time `T` falls at (`T` − `startedAtMs`) / 1000 × `rate` seconds into the file
 
-`rate` is very close to 1. It corrects for sound devices that run slightly fast or slow, which can add up to a quarter of a second over a long episode. If a `rate` is off by more than 0.001, look for missing pieces before you trust it.
+`rate` is very close to 1. It corrects for sound devices that run slightly fast or slow, which can add up to a quarter of a second over a long episode. If a `rate` is off by more than 0.001, look for missing pieces before you trust it. On takes under 5 minutes use a `rate` of 1, because a few hundredths of a second at the ends would distort it.
+
+Use the sound of the `mic` files, and only the picture of the `cam` files. Chrome writes the sound inside a `cam` file about 40 ms later than its picture. So if you compare a `cam` with its `mic` by sound, expect the `cam` sound to come about 40 ms late when the picture is right.
 
 Then check your work by eye and ear at the start, middle and end. Lips should match the sound, and people should answer each other at a natural pace. If one person is off by a steady amount, their headset probably added a delay, so shift their tracks and tell me by how much.
 

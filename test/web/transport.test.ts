@@ -17,7 +17,7 @@ function setup(answer: () => Promise<Response>) {
 const status = (code: number) => async () => new Response('', { status: code })
 
 test.each([
-  [200, 'sent'], [400, 'refused'], [404, 'refused'], [413, 'refused'], [408, 'retry'], [401, 'auth'], [403, 'auth'], [409, 'conflict'], [410, 'gone'], [429, 'retry'], [500, 'retry'],
+  [200, 'sent'], [400, 'refused'], [404, 'refused'], [413, 'refused'], [423, 'refused'], [408, 'retry'], [401, 'auth'], [403, 'auth'], [409, 'conflict'], [410, 'gone'], [429, 'retry'], [500, 'retry'],
 ])('HTTP %i means %s', async (code, result) => {
   const { transport } = setup(status(code))
   expect(await transport.register(track())).toBe(result)

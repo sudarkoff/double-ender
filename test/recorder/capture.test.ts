@@ -48,13 +48,13 @@ test('mic sets only the audio bitrate', () => {
   expect(setup('mic').recorder.options).toEqual({ mimeType: 'type', audioBitsPerSecond: 192_000 })
 })
 
-test('the start time comes from the start event, with the type actually used', async () => {
+test('the start time is when the recorder was told to start, not when its event came, with the type actually used', async () => {
   const { recorder, log, time } = setup()
   time.now = 1500
   recorder.begin()
   time.now = 9999
   await settle()
-  expect(log).toEqual(['start 1500 type;actual'])
+  expect(log).toEqual(['start 1000 type;actual'])
 })
 
 test('empty chunks are skipped and times join up', async () => {

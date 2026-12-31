@@ -333,3 +333,22 @@ test('the take is done once, after every track on disk is complete', async () =>
   await settle()
   expect(takesDone).toEqual(['s1/t1'])
 })
+
+test('tracks that join a take after it was done, as after a reload, make it done again', async () => {
+  const { uploader, takesDone, record } = await setup()
+  uploader.finish(await record({ trackId: 'a' }))
+  await settle()
+  uploader.finish(await record({ trackId: 'b' }))
+  await settle()
+  expect(takesDone).toEqual(['s1/t1', 's1/t1'])
+})
+
+test('forget() deletes one session from this computer and sends no more of it', async () => {
+  const { uploader, store, calls, record } = await setup(() => new Promise(() => {}))
+  await record({ trackId: 'a' })
+  await store.putTrack(track({ trackId: 'other', sessionId: 's2' }))
+  await uploader.forget('s1')
+  expect((await store.tracks()).map((t) => t.trackId)).toEqual(['other'])
+  expect(uploader.pending).toBe(0)
+  expect(calls).toEqual(['register a'])
+})

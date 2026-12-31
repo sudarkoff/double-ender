@@ -86,3 +86,23 @@ test('patchTrack updates a track and rejects an unknown one', async () => {
   expect(await store.tracks()).toEqual([track({ lastSeq: 7 })])
   await expect(store.patchTrack('nope', {})).rejects.toThrow('Unknown track')
 })
+
+test('when the browser closes the database, the next access opens it again', async () => {
+  const factory = new IDBFactory()
+  const connections: IDBDatabase[] = []
+  const open = factory.open.bind(factory)
+  factory.open = (name, version) => {
+    const request = open(name, version)
+    request.addEventListener('success', () => connections.push(request.result))
+    return request
+  }
+  const store = await Store.open(factory)
+  await store.putChunk(chunk({ seq: 0 }), new ArrayBuffer(3))
+  connections[0]!.close()
+  expect((await store.bytes('tr1', 0))?.byteLength).toBe(3)
+  connections[1]!.close()
+  await Promise.all([store.markSent('tr1', 0), store.putChunk(chunk({ seq: 1 }), new ArrayBuffer(3))])
+  expect((await store.chunks('tr1')).map((c) => c.sent)).toEqual([true, false])
+  // Two at once share one new connection.
+  expect(connections).toHaveLength(3)
+})
