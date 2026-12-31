@@ -4,6 +4,11 @@ import { backupFolder, Realtime } from './realtime.ts'
 
 const TOKEN_MS = 24 * 3600_000
 const CHECK_MS = 60_000
+/**
+ * When two people enter an empty meeting within about 0.2 seconds, RealtimeKit often never delivers one of
+ * them to the other, and joining again doesn't help. Seen in December 2026 with version 2.2.0.
+ */
+const APART_MS = 1500
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meeting (id TEXT PRIMARY KEY);
@@ -29,6 +34,8 @@ export interface RoomOptions {
 export class Room {
   readonly #o: RoomOptions
   #meeting: Promise<string> | undefined
+  /** When the next person may enter. */
+  #nextEntryMs = 0
   /** Backup steps run one after another, so that a Stop can't overtake its start. */
   #queue: Promise<void> = Promise.resolve()
 
@@ -47,6 +54,9 @@ export class Room {
     })
     const { id, token } = await realtime.addPerson(meetingId, person, Date.now() + TOKEN_MS)
     this.#o.sql.exec('INSERT OR REPLACE INTO call_people VALUES (?, ?)', person.id, id)
+    const waitMs = Math.max(this.#nextEntryMs - Date.now(), 0)
+    this.#nextEntryMs = Date.now() + waitMs + APART_MS
+    await scheduler.wait(waitMs)
     return token
   }
 

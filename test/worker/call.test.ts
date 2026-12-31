@@ -28,6 +28,17 @@ test('makes one meeting, even when two join at once', async () => {
   expect(api.to('POST', /^\/meetings$/)).toHaveLength(1)
 })
 
+test('lets people in one after another, so that two never start the call at the same moment', async () => {
+  const { host, guest } = await newSession()
+  const times: number[] = []
+  await Promise.all([host, guest, host].map(async (who) => {
+    await json(join(who))
+    times.push(Date.now())
+  }))
+  expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(1400)
+  expect(times[2]! - times[1]!).toBeGreaterThanOrEqual(1400)
+})
+
 test('refuses strangers, revoked guests and ended sessions', async () => {
   const { sessionId, host: me, guest } = await newSession()
   expect(await status(join({ sessionId, secret: 'wrong' }))).toBe(401)

@@ -2,7 +2,7 @@
 
 A call recorder for the browser. Everyone's audio and video is recorded on their own computer and uploaded while you talk. You get the raw files, ready for your own tools.
 
-> **Status:** in design. There is nothing to run yet.
+> **Status:** it records calls, and it is still being tested before its first real episode.
 
 ## Why I'm building this
 
@@ -28,6 +28,33 @@ Editing, mixing, transcription, captions, noise removal, clips and publishing.
 ## How it runs
 
 You host it yourself on Cloudflare: a Worker, a Durable Object for each session, a private R2 bucket for the files, and RealtimeKit for the live call.
+
+### Set it up
+
+You need Node, a Cloudflare account and a domain on it.
+
+1. Make two private R2 buckets, `double-ender-recordings` for the recordings and `double-ender-backups` for the backup of the call.
+2. Under Realtime, make a RealtimeKit app. Give it a preset called `speaker` that may send and receive audio and video.
+3. Make a Cloudflare API token that can edit Realtime, and an R2 token that can read and write only the backup bucket.
+4. Set these with `npx wrangler secret put <name>`:
+
+| Name | What it is |
+| --- | --- |
+| `HOST_TOKEN` | A long random password of your choice. You sign in with it. |
+| `CF_ACCOUNT_ID` | Your Cloudflare account ID |
+| `REALTIME_APP_ID` | The ID of the RealtimeKit app |
+| `REALTIME_API_TOKEN` | The Cloudflare API token |
+| `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | The R2 token |
+
+5. Run `npm install`, `npm run build` and `npx wrangler deploy --domain record.example.com`, then open `/host` there.
+
+Without the last five settings it still records, and people have to see and hear each other in another app. Without the last two, only the backup is missing.
+
+To download a take, `tools/fetch-take` needs an R2 token that can only read the recordings. Run it with `--help` to see its settings.
+
+### Test it
+
+`npm test` runs the unit tests, and `npm run e2e` runs whole calls in Chrome. To test real calls too, put the last five settings in a file and name it: `CALL_ENV=path/to/file npm run e2e`.
 
 ## Ready to copy and paste
 
