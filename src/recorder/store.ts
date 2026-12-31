@@ -129,6 +129,11 @@ export class Store {
     return oldest?.size ?? 0
   }
 
+  async deleteSession(sessionId: string): Promise<void> {
+    const takes = (await this.tracks()).filter((t) => t.sessionId === sessionId).map((t) => t.takeId)
+    for (const takeId of new Set(takes)) await this.deleteTake(sessionId, takeId, { force: true })
+  }
+
   /** Refuses if a chunk of the take has not been sent, unless forced. */
   async deleteTake(sessionId: string, takeId: string, { force = false } = {}): Promise<void> {
     const tx = await this.#write('tracks', 'chunks', 'data')

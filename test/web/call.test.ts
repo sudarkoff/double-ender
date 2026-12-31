@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { Store } from '../../src/recorder/store.ts'
 import { Uploader } from '../../src/recorder/uploader.ts'
 import type { SessionState } from '../../src/shared/protocol.ts'
 import { Call } from '../../web/lib/call.ts'
@@ -47,7 +48,7 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', () => {})
   vi.stubGlobal('location', { href: 'https://x.test/guest/t' })
   vi.stubGlobal('document', { visibilityState: 'hidden' })
-  vi.stubGlobal('localStorage', { setItem: (k: string, v: string) => saved.set(k, v), getItem: (k: string) => saved.get(k) ?? null })
+  vi.stubGlobal('localStorage', { setItem: (k: string, v: string) => saved.set(k, v), getItem: (k: string) => saved.get(k) ?? null, removeItem: (k: string) => saved.delete(k) })
   vi.stubGlobal('fetch', async () => new Response('{}'))
   vi.stubGlobal('navigator', {
     locks: { request: async (_: string, a: unknown, b?: unknown) => ((b ?? a) as (lock: object) => unknown)({}) },
@@ -260,4 +261,34 @@ test('a struggling call holds the video uploads, and leaving it lets them go', a
   state({ ended: true })
   expect(holds).toEqual([true, false])
   vi.restoreAllMocks()
+})
+
+const onDisk = async () => (await (await Store.open()).tracks()).map((t) => t.sessionId)
+
+test('a session that is deleted leaves nothing on this computer', async () => {
+  vi.stubGlobal('fetch', () => new Promise(() => {}))
+  const call = await inCall()
+  state(take('t1'))
+  await expect.poll(() => call.takeId).toBe('t1')
+  for (const r of recorders) r.begin()
+  recorders[0]!.data('x')
+  await expect.poll(onDisk).toEqual(['s', 's'])
+  socket.dispatchEvent(Object.assign(new Event('close'), { code: 4010 }))
+  await expect.poll(onDisk).toEqual([])
+  expect(saved.has('member:p')).toBe(false)
+  expect(call.pending).toBe(0)
+})
+
+test('a piece that could not be read for a while need not be saved by hand once it is in', async () => {
+  const call = await inCall()
+  const read = vi.spyOn(Store.prototype, 'bytes').mockRejectedValueOnce(new DOMException('full', 'UnknownError'))
+  state(take('t1'))
+  await expect.poll(() => call.takeId).toBe('t1')
+  for (const r of recorders) r.begin()
+  for (const r of recorders) r.data('x')
+  await expect.poll(() => call.stuck.size).toBe(1)
+  state({ ended: true })
+  await expect.poll(() => call.pending, { timeout: 5000 }).toBe(0)
+  await expect.poll(() => call.stuck.size).toBe(0)
+  read.mockRestore()
 })
