@@ -228,3 +228,11 @@ test('recording goes on when the track record cannot be written', async () => {
   expect(sent).toContain('mic 0')
   expect(alerts.map((a) => a.type)).toEqual(['disk-full'])
 })
+
+test('leaving for another browser ends the tracks as interrupted, without an alarm', async () => {
+  const { recorder, store, alerts, start } = await setup(new Promise<UploadResult>(() => {}))
+  await start()
+  await recorder.stop('interrupted')
+  expect((await store.tracks()).map((t) => t.ended)).toEqual(['interrupted', 'interrupted'])
+  expect(alerts).toEqual([])
+})

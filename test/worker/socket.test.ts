@@ -1,7 +1,9 @@
 import { evictDurableObject } from 'cloudflare:test'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { CLOSED, type SessionState } from '../../src/shared/protocol.ts'
 import { call, connect, guestJoin, host, json, type Member, newSession, status } from './client.ts'
+
+afterEach(() => void vi.useRealTimers())
 
 const ready = { type: 'ready', ready: true, headphones: true } as const
 const person = (s: SessionState, name: string) => s.people.find((p) => p.name === name)
@@ -198,4 +200,49 @@ test('nonsense is ignored', async () => {
   for (const text of bad) george.send(text)
   expect(await george.state()).toMatchObject({ take: null })
   expect(person(await george.state(), 'George')).toMatchObject({ ready: true, trouble: null })
+})
+
+test('a page that was replaced does not come back by itself, but the current one does', async () => {
+  const { guest, george } = await call2()
+  await connect(guest, 'laptop')
+  const phone = await connect(guest, 'tablet')
+  const laptop = await connect(guest, 'laptop')
+  await expect.poll(laptop.closed).toBe(CLOSED.takenOver)
+  await phone.state()
+  expect(phone.closed()).toBeUndefined()
+  await expect.poll((await connect(guest, 'tablet')).closed).toBeUndefined()
+  expect(person(await george.state(), 'Sam')).toMatchObject({ connected: true })
+})
+
+test('someone who has been silent for 90 seconds is gone, and not in the next take', async () => {
+  const { george, sam, guest } = await call2()
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
+  expect(person(await george.state(), 'Sam')).toMatchObject({ connected: true })
+  vi.setSystemTime(Date.now() + 31_000)
+  george.send({ type: 'start' })
+  const state = await george.state()
+  expect(state.take).not.toBeNull()
+  expect(person(state, 'Sam')).toMatchObject({ connected: false, ready: false })
+  await expect.poll(sam.closed).toBe(CLOSED.silent)
+  george.send({ type: 'stop' })
+  await george.state()
+  // The take would wait for Sam's part, if they were in it.
+  expect(person(await george.state(), 'Sam')).toMatchObject({ done: true })
+  expect(guest).toBeDefined()
+})
+
+test('a guest hears that their upload is finished, also when a chunk was lost in a crash', async () => {
+  const { session, guest, george, sam } = await call2()
+  george.send({ type: 'start' })
+  const takeId = (await george.state()).take!.id
+  for (const kind of ['cam', 'mic']) await session.registerTrack(guest, track(guest, takeId, { trackId: kind, kind }))
+  george.send({ type: 'end' })
+  await george.state()
+  expect(person(await sam.state(), 'Sam')).toMatchObject({ done: false })
+  for (const kind of ['cam', 'mic']) {
+    await session.recordChunk(guest, kind, chunk(0))
+    await session.reportSeq(guest, kind, 1)
+    await session.completeTrack(guest, track(guest, takeId, { trackId: kind, kind, ended: 'interrupted', lastSeq: 0 }))
+  }
+  expect(person(await sam.state(), 'Sam')).toMatchObject({ done: true, chunks: 2, stored: 1 })
 })

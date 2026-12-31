@@ -1,5 +1,5 @@
 import type { Person } from '../../src/shared/protocol.ts'
-import type { Call } from './call.ts'
+import { type Call, isAbort } from './call.ts'
 import { type Devices, type Level, levelHint, watchLevel } from './media.ts'
 import { action, h, progressBar, type Screen, setText } from './ui.ts'
 
@@ -86,6 +86,7 @@ export function setupScreen({ call, heading, button, extra, updateExtra }: Setup
       stream = await call.openDevices(devices)
     }
     if (closed) return
+    stopLevel()
     setText(notice, '')
     preview.replaceChildren(selfView(stream), h('div', { className: 'who' }, 'You'))
     stopLevel = watchLevel(stream, (db) => {
@@ -103,6 +104,7 @@ export function setupScreen({ call, heading, button, extra, updateExtra }: Setup
     join.disabled = false
   }
   const failed = (error: unknown) => {
+    if (closed || isAbort(error)) return
     console.error(error)
     setText(notice, mediaError(error))
     preview.replaceChildren(action('Try again', 'quiet', open, failed))
@@ -151,11 +153,19 @@ export function saveCopies(call: Call, sendTo: string) {
   return {
     element,
     update: () =>
-      render([...call.stuck.keys()].join(), () =>
+      render([...call.stuck.values()].map((t) => `${t.trackId} ${t.isSaved}`).join(), () =>
         call.stuck.size === 0 ? [] : [
           h('p', {}, `Part of the recording couldn’t be uploaded. Save a copy of each file and send it to ${sendTo}.`),
           h('div', { className: 'row' }, ...[...call.stuck.values()].map((track) =>
-            action(track.kind === 'cam' ? 'Save the video' : 'Save the sound', 'quiet', () => call.save(track), console.error))),
+            action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => call.save(track), console.error))),
         ]),
   }
+}
+
+/** Shown on the calm screens when a take is running and this computer isn't in it. */
+export function notRecording(call: Call) {
+  const element = h('div', { className: 'notice row between', role: 'alert' },
+    h('span', {}, 'This computer isn’t recording. Check your camera and microphone, then join again.'),
+    action('Check camera and mic', 'quiet', () => call.backToSetup(), console.error))
+  return { element, update: () => void (element.hidden = !(call.state?.take && call.trouble)) }
 }

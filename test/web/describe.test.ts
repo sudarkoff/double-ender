@@ -45,7 +45,7 @@ test('small texts', () => {
 })
 
 test('which screen the guest sees', () => {
-  const view = { member: true, joined: true, recording: false, pending: 0, ended: false, me: { chunks: 5 }, closed: undefined }
+  const view = { member: true, joined: true, recording: false, pending: 0, unsaved: 0, saved: 0, ended: false, wasOver: false, me: { chunks: 5, done: true }, closed: undefined }
   const screen = (over: Partial<Parameters<typeof guestScreen>[0]>) => guestScreen({ ...view, ...over })
   expect(screen({ member: false })).toBe('consent')
   expect(screen({ member: false, ended: true })).toBe('over')
@@ -57,7 +57,15 @@ test('which screen the guest sees', () => {
   expect(screen({})).toBe('waiting')
   expect(screen({ ended: true, pending: 1 })).toBe('uploading')
   expect(screen({ ended: true })).toBe('done')
-  expect(screen({ ended: true, me: { chunks: 0 } })).toBe('over')
+  expect(screen({ ended: true, me: { chunks: 0, done: true } })).toBe('over')
+  // Another window or computer still has some of it.
+  expect(screen({ ended: true, me: { chunks: 5, done: false } })).toBe('rest-elsewhere')
+  expect(screen({ ended: true, me: { chunks: 0, done: false } })).toBe('rest-elsewhere')
+  // The server refused some of it.
+  expect(screen({ ended: true, unsaved: 1 })).toBe('save')
+  expect(screen({ ended: true, saved: 1, me: { chunks: 5, done: false } })).toBe('done')
+  // The call was over and the host opened it again. The camera waits for a click.
+  expect(screen({ joined: false, wasOver: true })).toBe('again')
   expect(screen({ closed: 'taken-over' })).toBe('elsewhere')
   expect(screen({ closed: 'taken-over', recording: true })).toBe('recording')
   expect(screen({ closed: 'deleted' })).toBe('deleted')

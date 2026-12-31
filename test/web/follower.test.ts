@@ -10,20 +10,21 @@ function setup() {
   const calls: string[] = []
   const errors: unknown[] = []
   const clock = new ServerClock(() => 0)
-  const at = { media: {} as MediaStream | null, start: async () => {}, stop: async () => {} }
+  const at = { live: true, media: {} as MediaStream | null, start: async () => {}, stop: async () => {} }
   const follower = new Follower({
     recorder: {
       start: async (ids) => {
         calls.push(`start ${ids.takeId} ${ids.participantId}`)
         await at.start()
       },
-      stop: async () => {
-        calls.push('stop')
+      stop: async (ended) => {
+        calls.push(ended === 'interrupted' ? 'interrupt' : 'stop')
         await at.stop()
       },
     },
     clock,
     media: () => at.media,
+    isLive: () => at.live,
     onChange: (takeId) => calls.push(`now ${takeId}`),
     onError: (e) => errors.push(e),
   })
@@ -99,5 +100,17 @@ test('leave() stops for good', async () => {
   await follower.update(state('t1'))
   await follower.leave()
   await follower.update(state('t1'))
-  expect(calls).toEqual(['start t1 p', 'now t1', 'stop', 'now null'])
+  expect(calls).toEqual(['start t1 p', 'now t1', 'interrupt', 'now null'])
+})
+
+test('it does not start with a dead camera, but goes on recording the sound when one dies', async () => {
+  const { follower, calls, at } = synced()
+  at.live = false
+  await follower.update(state('t1'))
+  expect(calls).toEqual([])
+  at.live = true
+  await follower.devicesChanged()
+  at.live = false
+  await follower.update(state('t1'))
+  expect(calls).toEqual(['start t1 p', 'now t1'])
 })

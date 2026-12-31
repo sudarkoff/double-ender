@@ -31,6 +31,7 @@ const SCHEMA = `
   );
   -- One for each browser the person has joined with, so that an older one can still upload.
   CREATE TABLE IF NOT EXISTS secrets (hash TEXT PRIMARY KEY, participant_id TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS pages (id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (id, participant_id));
   CREATE TABLE IF NOT EXISTS takes (
     id TEXT PRIMARY KEY, record_pressed_at_ms INTEGER NOT NULL, stopped_at_ms INTEGER, finished INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL DEFAULT 0, written TEXT, changes INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
@@ -85,6 +86,8 @@ interface Attachment {
   participantId: string
   role: Person['role']
   ready: boolean
+  /** When the last message came. */
+  heardAtMs: number
   trouble: Trouble | null
   /** It is closing, so its person counts as away. */
   gone: boolean
@@ -98,6 +101,9 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 const random = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const sha256 = async (text: string) =>
   hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))))
+
+/** Browsers ping every 15 seconds, or once a minute from a hidden tab. */
+const SILENT_MS = 90_000
 
 const attachment = (socket: WebSocket) => socket.deserializeAttachment() as Attachment
 const attach = (socket: WebSocket, value: Attachment) => socket.serializeAttachment(value)
@@ -153,11 +159,11 @@ export class Session extends DurableObject<Env> {
   }
 
   /** Who a link is for. */
-  async lookUp(token: string): Promise<Answer<{ hostName: string; guestName: string; ended: boolean }>> {
+  async lookUp(token: string): Promise<Answer<{ participantId: string; hostName: string; guestName: string; ended: boolean }>> {
     const guest = await this.#guest(token)
     if (!guest.ok) return guest
     const { name } = this.#sql.exec<{ name: string }>("SELECT name FROM participants WHERE role = 'host'").one()
-    return { ok: true, hostName: name, guestName: guest.name, ended: this.#sessionRow().ended === 1 }
+    return { ok: true, participantId: guest.participantId, hostName: name, guestName: guest.name, ended: this.#sessionRow().ended === 1 }
   }
 
   /** The guest agreed to be recorded. */
@@ -280,7 +286,7 @@ export class Session extends DurableObject<Env> {
     if (!isSeq(t.lastSeq, -1) || t.ended === null) return refuse(400)
     this.#sql.exec('UPDATE tracks SET ended = ?, last_seq = max(last_seq, ?) WHERE id = ?', t.ended, t.lastSeq, t.trackId)
     this.#changed(track.row.take_id)
-    this.#broadcast('host')
+    this.#broadcast()
     await this.#updateManifest(track.row.take_id)
     return OK
   }
@@ -326,7 +332,7 @@ export class Session extends DurableObject<Env> {
 
   /** Opens a browser's socket. */
   override async fetch(request: Request): Promise<Response> {
-    const secret = request.headers.get('Sec-WebSocket-Protocol')?.split(',')[1]?.trim() ?? ''
+    const [, secret = '', page = ''] = (request.headers.get('Sec-WebSocket-Protocol') ?? '').split(',').map((part) => part.trim())
     const who = await this.#authorize({ secret })
     const { 0: client, 1: server } = new WebSocketPair()
     const headers = { 'Sec-WebSocket-Protocol': PROTOCOL }
@@ -337,18 +343,28 @@ export class Session extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client, headers })
     }
     const { participantId } = who
+    // The newest page wins. One that was replaced must not win again just because its network came back.
+    const pages = this.#sql.exec<{ id: string }>('SELECT id FROM pages WHERE participant_id = ? ORDER BY rowid', participantId).toArray()
+    if (pages.slice(0, -1).some(({ id }) => id === page)) {
+      server.accept()
+      server.close(CLOSED.takenOver)
+      return new Response(null, { status: 101, webSocket: client, headers })
+    }
+    this.#sql.exec('INSERT OR IGNORE INTO pages VALUES (?, ?)', page, participantId)
     for (const old of this.#sockets()) if (attachment(old).participantId === participantId) this.#dismiss(old, CLOSED.takenOver)
     this.ctx.acceptWebSocket(server)
     const { role } = this.#sql.exec<{ role: Person['role'] }>('SELECT role FROM participants WHERE id = ?', participantId).one()
-    attach(server, { participantId, role, ready: false, trouble: null, gone: false })
+    attach(server, { participantId, role, ready: false, heardAtMs: Date.now(), trouble: null, gone: false })
     this.#broadcast()
     return new Response(null, { status: 101, webSocket: client, headers })
   }
 
   override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    const me = attachment(socket)
+    const me = { ...attachment(socket), heardAtMs: Date.now() }
     const message = readMessage(data)
     if (!message || me.gone || !this.#session().ok) return
+    attach(socket, me)
+    this.#dismissSilent()
     switch (message.type) {
       case 'ping':
         return send(socket, { type: 'pong', sentAt: message.sentAt, serverMs: Date.now() })
@@ -404,6 +420,13 @@ export class Session extends DurableObject<Env> {
     return this.ctx.getWebSockets().filter((socket) => !attachment(socket).gone)
   }
 
+  /** A computer that lost power or its network says nothing, and its socket can look open for a long time. */
+  #dismissSilent(): void {
+    const silent = this.#sockets().filter((socket) => Date.now() - attachment(socket).heardAtMs > SILENT_MS)
+    for (const socket of silent) this.#dismiss(socket, CLOSED.silent)
+    if (silent.length > 0) this.#broadcast()
+  }
+
   #dismiss(socket: WebSocket, code: number): void {
     attach(socket, { ...attachment(socket), gone: true })
     socket.close(code)
@@ -430,9 +453,10 @@ export class Session extends DurableObject<Env> {
         const mine = tracks.filter((t) => t.participant_id === p.id)
         const cams = mine.filter((t) => t.kind === 'cam')
         const expected = (t: TrackRow) => Math.max(t.reported_seq, t.last_seq, t.stored - 1) + 1
+        // A browser reports the end only after sending all it has, so what is missing then is lost.
         const isIn = (take: TakeRow) => {
           const parts = mine.filter((t) => t.take_id === take.id && (t.ended === null || expected(t) > 0))
-          return (['cam', 'mic'] as const).every((kind) => parts.some((t) => t.kind === kind)) && parts.every((t) => t.ended !== null && t.stored === expected(t))
+          return (['cam', 'mic'] as const).every((kind) => parts.some((t) => t.kind === kind)) && parts.every((t) => t.ended !== null)
         }
         const arrived = (['cam', 'mic'] as const).map((kind) =>
           Math.max(0, ...mine.filter((t) => t.take_id === running?.id && t.kind === kind).map((t) => t.stored_to_ms ?? 0)))

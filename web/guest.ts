@@ -5,11 +5,12 @@ import { Call, isSupported } from './lib/call.ts'
 import { guestScreen, minutesText, TROUBLES } from './lib/describe.ts'
 import { findMembership, forgetMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText } from './lib/progress.ts'
-import { saveCopies, setupScreen, tile, unsupported } from './lib/screens.ts'
+import { saveCopies, setupScreen, notRecording, tile, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
   sessionId: string
+  participantId: string
   hostName: string
   guestName: string
   ended: boolean
@@ -22,14 +23,17 @@ const deleted = () => message('calm', 'This recording was deleted', 'There is no
 
 async function start(): Promise<void> {
   if (!isSupported()) return stage.show('unsupported', () => message('calm', 'Open this link in Chrome or Edge', unsupported))
-  let member = findMembership(token.split('.')[0]!, 'guest')
   const answer = await fetch(`/guest/api/${token}`)
   if (answer.status === 410) return stage.show('deleted', deleted)
   // A link that was replaced still brings back someone who has already joined.
-  if (!answer.ok && !member) return stage.show('bad-link', badLink)
-  const invite: Invite = answer.ok
-    ? await answer.json()
-    : { sessionId: member!.sessionId, hostName: member!.hostName ?? 'your host', guestName: member!.guestName ?? '', ended: false }
+  const found: Invite | undefined = answer.ok ? await answer.json() : undefined
+  // Two guests can share a browser, and each has to agree for themselves.
+  let member = findMembership(token.split('.')[0]!, 'guest', found?.participantId)
+  if (!found && !member) {
+    if (answer.status === 404) return stage.show('bad-link', badLink)
+    throw new Error(`${answer.status}`)
+  }
+  const invite: Invite = found ?? { sessionId: member!.sessionId, participantId: member!.participantId, hostName: member!.hostName ?? 'your host', guestName: member!.guestName ?? '', ended: false }
   const { hostName } = invite
 
   const call = await Call.open(() => render())
@@ -37,6 +41,8 @@ async function start(): Promise<void> {
 
   async function agree(): Promise<void> {
     const response = await fetch(`/guest/api/${token}/join`, { method: 'POST', body: JSON.stringify({ consentTextVersion: CONSENT.version }) })
+    // The call ended while they were reading.
+    if (response.status === 409) return location.reload()
     if (!response.ok) throw new Error(`${response.status}`)
     const { sessionId, participantId, secret } = (await response.json()) as Membership
     member = { sessionId, participantId, secret, role: 'guest', hostName, guestName: invite.guestName }
@@ -102,15 +108,35 @@ async function start(): Promise<void> {
         element: h('main', {}, h('h1', { className: 'state' }, 'All done,', h('br'), 'you can close this'), text, stuck.element),
         update() {
           stuck.update()
-          setText(text, call.me?.done
+          setText(text, call.me && call.stuck.size === 0 && call.me.stored === call.me.chunks
             ? `${hostName} has your whole recording. Thank you, ${invite.guestName}.`
-            : `${hostName} has everything this computer could send. Thank you, ${invite.guestName}.`)
+            : call.stuck.size > 0
+              ? `Please send the files you saved to ${hostName}. Thank you, ${invite.guestName}.`
+              : `${hostName} has everything this computer could send. Thank you, ${invite.guestName}.`)
         },
       }
     },
+    save() {
+      const stuck = saveCopies(call, hostName)
+      return {
+        tone: 'uploading',
+        title: 'Save your recording',
+        element: h('main', {}, h('h1', { className: 'state' }, 'Save your recording'), stuck.element),
+        update: stuck.update,
+      }
+    },
+    'rest-elsewhere': () => message('uploading', 'Not everything is here yet',
+      `This window has sent all it has, but ${hostName} is still missing part of your recording. If you also joined from another window, browser or computer, open this link there and leave it open until it says “All done”.`),
+    again: () => message('calm', `${hostName} opened the call again`, 'Your camera and microphone are off. They turn on when you go on.',
+      h('div', {}, action('Turn on camera and mic', 'main', () => {
+        call.wasOver = false
+        render()
+      }, console.error))),
     over: () => message('calm', 'This call is over', 'Nothing was recorded on this computer. You can close this page.'),
     elsewhere: () => message('calm', 'You joined in another window',
-      'This one has stopped. Leave it open until you see “All done” in the other window.',
+      call.pending > 0
+        ? 'This one has stopped recording, but it is still sending. Leave it open until the other window says “All done”.'
+        : 'This one has stopped, and has sent all it had. You can close it.',
       h('div', {}, action('Join here instead', 'main', () => location.reload(), console.error))),
     deleted,
     'bad-link': badLink,
@@ -119,15 +145,18 @@ async function start(): Promise<void> {
   function callScreen(recording: boolean): Screen {
     const time = h('div', { className: 'time' })
     const notice = h('p', { className: 'notice', role: 'status' })
+    const problem = notRecording(call)
     return {
       tone: recording ? 'recording' : 'calm',
       title: recording ? 'Recording' : 'You’re in',
       element: h('main', {},
         h('div', { className: 'row between' }, h('h1', { className: 'live' }, recording ? 'Recording' : 'You’re in, not recording yet'), time),
         notice,
+        !recording && problem.element,
         h('div', { className: 'tiles' }, tile(hostName), tile('You', call.media, 'corner')),
         h('p', {}, recording ? `Keep this tab open. Want something left out? Just tell ${hostName}.` : `Keep this tab open. ${hostName} starts the recording.`)),
       update() {
+        problem.update()
         const take = call.state?.take
         if (recording && take) setText(time, clockText(call.clock.now() - take.startedAtMs))
         // While the line works, the host sees any trouble and can deal with it.
@@ -145,12 +174,16 @@ async function start(): Promise<void> {
       joined: call.joined,
       recording: call.takeId !== null,
       pending: call.pending,
+      unsaved: call.unsaved,
+      saved: call.stuck.size - call.unsaved,
+      wasOver: call.wasOver,
       ended: call.state?.ended ?? invite.ended,
       me: call.rejoining ? undefined : call.me,
       closed: call.closed,
     })
     if (name === 'bad-link' && member) forgetMembership(member)
-    stage.show(name === 'waiting' || name === 'recording' ? `${name} ${call.media?.id}` : name, screens[name])
+    const details = name === 'waiting' || name === 'recording' ? call.media?.id : name === 'elsewhere' ? call.pending > 0 : ''
+    stage.show(`${name} ${details}`, screens[name])
   }
 
   if (member) call.connect(member)

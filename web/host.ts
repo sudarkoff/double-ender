@@ -5,7 +5,7 @@ import { Call, isSupported } from './lib/call.ts'
 import { describePerson, describeSession, joinNames, minutesText } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { clockText, TimeLeft } from './lib/progress.ts'
-import { keyed, peopleKey, saveCopies, setupScreen, tile, unsupported } from './lib/screens.ts'
+import { keyed, notRecording, peopleKey, saveCopies, setupScreen, tile, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
@@ -170,17 +170,23 @@ async function openSession(sessionId: string): Promise<void> {
     const [copy, people, notice] = [links(), peopleList(), offline()]
     const record = h('button', { type: 'button', className: 'main record huge' }, 'Record')
     record.onclick = () => call.command('start')
+    const stop = action('Stop', 'main huge', () => call.command('stop'), console.error)
+    const problem = notRecording(call)
     const end = action('End the call', 'quiet', () => call.command('end'), console.error)
     return {
       tone: 'calm',
       title: 'Ready to record',
       element: h('main', {},
         h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state?.title ?? ''), h('div', { className: 'row' }, copy.element, end)),
-        notice, tiles, h('div', { className: 'row' }, people.element, record)),
+        notice, problem.element, tiles, h('div', { className: 'row' }, people.element, record, stop)),
       update() {
         copy.update()
         people.update()
         showTiles(peopleKey(guests()), () => [tile(me()?.name ?? 'You', call.media), ...guests().filter((g) => g.connected).map((g) => tile(g.name))])
+        problem.update()
+        // A take can run without this computer, for example when its microphone failed.
+        stop.hidden = !call.state?.take
+        record.hidden = !stop.hidden
         record.disabled = !call.online || !me()?.ready
         showOffline(notice, 'You’re offline. We’re reconnecting.')
       },
@@ -237,14 +243,14 @@ async function openSession(sessionId: string): Promise<void> {
 
   function after(): Screen {
     const [heading, text] = [h('h1', { className: 'state' }), h('p', { className: 'lead' })]
-    const [copy, notice, stuck] = [links(), offline(), saveCopies(call, 'your editor')]
+    const [copy, notice, failure, stuck] = [links(), offline(), h('p', { className: 'notice', role: 'alert' }), saveCopies(call, 'your editor')]
     const bars = h('div', { className: 'stack' })
     const showBars = keyed(bars)
-    const finish = action('Finish with what’s here', 'quiet', () => api(`/${sessionId}/finish`, 'POST'), () => setText(notice, 'That didn’t work. Try again.'))
+    const finish = action('Finish with what’s here', 'quiet', () => api(`/${sessionId}/finish`, 'POST'), () => setText(failure, 'That didn’t work. Try again.'))
     return {
       tone: !done() ? 'uploading' : badge() === 'Complete' ? 'done' : 'calm',
       title: done() ? 'All here' : 'Uploading',
-      element: h('main', {}, heading, text, notice, stuck.element,
+      element: h('main', {}, heading, text, notice, failure, stuck.element,
         h('div', { className: 'stack push' }, bars,
           h('div', { className: 'row' }, action('Record another take', 'main', () => call.command('reopen'), console.error), copy.element, finish,
             h('a', { href: '/host' }, 'All sessions')))),
@@ -270,7 +276,7 @@ async function openSession(sessionId: string): Promise<void> {
           bar.set(percent, name)
           return h('div', {}, h('div', { className: 'row between' }, h('strong', {}, name), h('span', {}, done ? 'Everything is here' : [`${percent}%`, left].filter(Boolean).join(', '))), bar.element)
         }))
-        if (!call.online) showOffline(notice, 'You’re offline. We’re reconnecting.')
+        showOffline(notice, 'You’re offline. We’re reconnecting.')
       },
     }
   }

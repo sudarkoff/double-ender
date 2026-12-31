@@ -22,8 +22,8 @@ export type ToBrowser =
   | { type: 'refused'; what: Command }
 
 export const PROTOCOL = 'double-ender'
-/** Why the server closed a socket. The browser must not connect again. */
-export const CLOSED = { takenOver: 4001, refused: 4003, deleted: 4010 }
+/** Why the server closed a socket. After `silent` the browser may connect again, after the others it must not. */
+export const CLOSED = { takenOver: 4001, refused: 4003, silent: 4008, deleted: 4010 }
 
 export interface TakeSummary {
   id: string

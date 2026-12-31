@@ -15,6 +15,10 @@ declare global {
 
 const STUCK: Trouble[] = ['conflict', 'refused', 'read-failed']
 
+const isLive = (media: MediaStream) => media.getTracks().every((t) => t.readyState === 'live')
+/** The devices were closed or changed meanwhile, so there is nothing to report. */
+export const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
+
 /** One person's part in a session: their devices, recorder, uploads and line to the server. */
 export class Call {
   state: SessionState | undefined
@@ -22,6 +26,8 @@ export class Call {
   closed: ClosedReason | undefined
   media: MediaStream | null = null
   joined = false
+  /** This page has seen the call end. */
+  wasOver = false
   /** Going straight back into a call this page was in before. */
   rejoining = false
   #rejoinFailed = false
@@ -29,7 +35,7 @@ export class Call {
   /** The last thing that went wrong on this computer. */
   trouble: Trouble | null = null
   /** Tracks that the server won't take in full. The person can save and send them by hand. */
-  readonly stuck = new Map<string, TrackRecord>()
+  readonly stuck = new Map<string, TrackRecord & { isSaved?: boolean }>()
   readonly timeLeft = new TimeLeft()
   readonly clock = new ServerClock()
   member: Membership | undefined
@@ -41,10 +47,17 @@ export class Call {
   #most = 0
   #wakeLock: WakeLockSentinel | undefined
   #asking = false
+  #opened = false
+  /** Counts up whenever devices are opened or closed, so that a late answer can be told. */
+  #turn = 0
+  #recovering = false
+  #lastRecoveryMs = 0
 
   private constructor(store: Store, onChange: () => void) {
     this.#store = store
-    this.#onChange = onChange
+    this.#onChange = () => {
+      if (this.#opened) onChange()
+    }
     this.#recorder = new Recorder({
       store,
       transport: httpTransport({ base: '', secret: (track) => secretOf(track.participantId) }),
@@ -59,10 +72,12 @@ export class Call {
       recorder: this.#recorder,
       clock: this.clock,
       media: () => (this.joined ? this.media : null),
+      isLive,
       onChange: (takeId) => {
         this.takeId = takeId
         if (takeId) this.#setTrouble(null)
-        onChange()
+        else void this.#checkDevices()
+        this.#onChange()
       },
       onError: (error) => {
         console.error(error)
@@ -74,11 +89,12 @@ export class Call {
   /** Also sends whatever earlier pages left on this computer. */
   static async open(onChange: () => void): Promise<Call> {
     const call = new Call(await Store.open(), onChange)
-    await recover({ store: call.#store, uploader: call.#recorder.uploader, locks: navigator.locks })
+    await call.#recover()
     addEventListener('beforeunload', (event) => {
       if (call.takeId || call.pending > 0) event.preventDefault()
     })
     setInterval(() => call.#tick(), 1000)
+    call.#opened = true
     return call
   }
 
@@ -90,6 +106,10 @@ export class Call {
   /** How much has been sent since the line was last empty. */
   get percentSent(): number {
     return this.#most ? Math.floor(100 * (1 - this.pending / this.#most)) : 100
+  }
+
+  get unsaved(): number {
+    return [...this.stuck.values()].filter((t) => !t.isSaved).length
   }
 
   /** The person this page belongs to. */
@@ -104,6 +124,7 @@ export class Call {
     this.#socket = new SessionSocket({
       url: url.href,
       secret: member.secret,
+      page: crypto.randomUUID(),
       clock: this.clock,
       onState: (state) => {
         this.state = state
@@ -122,13 +143,23 @@ export class Call {
         this.#onChange()
       },
     })
+    // It may have started while an earlier recording was being picked up.
+    this.#socket.setTrouble(this.trouble)
   }
 
   /** Opens the camera and microphone, or changes to others. */
   async openDevices(devices: Devices): Promise<MediaStream> {
     this.#closeDevices()
-    this.media = await navigator.mediaDevices.getUserMedia(constraints(devices))
-    return this.media
+    const turn = this.#turn
+    const media = await navigator.mediaDevices.getUserMedia(constraints(devices))
+    if (turn !== this.#turn) {
+      // Closed, or changed to others, while the browser was opening these.
+      for (const track of media.getTracks()) track.stop()
+      throw new DOMException('AbortError', 'AbortError')
+    }
+    for (const track of media.getTracks()) track.addEventListener('ended', () => void this.#checkDevices())
+    this.media = media
+    return media
   }
 
   join(devices: Devices): void {
@@ -136,7 +167,14 @@ export class Call {
     this.joined = true
     this.#remember({ ...devices, inCall: true })
     this.#socket?.setReady(true, devices.headphones)
+    void this.#checkDevices()
     void this.#follower.devicesChanged()
+    this.#onChange()
+  }
+
+  /** Back to setup, for example because the camera is gone. */
+  backToSetup(): void {
+    this.#leave()
     this.#onChange()
   }
 
@@ -148,6 +186,8 @@ export class Call {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
     const file = await window.showSaveFilePicker({ suggestedName })
     await saveCopy(this.#store, track.trackId, await file.createWritable())
+    this.stuck.set(track.trackId, { ...track, isSaved: true })
+    this.#onChange()
   }
 
   #remember(patch: Partial<Membership>): void {
@@ -158,25 +198,49 @@ export class Call {
 
   /** The call is over, so the camera light goes off once the recorder has stopped. */
   #hangUp(): void {
-    if (!this.joined) return
+    this.wasOver = true
+    this.#leave()
+  }
+
+  #leave(): void {
+    // Neither a reload nor a call that is opened again may turn the camera on by itself.
+    if (this.member?.inCall) this.#remember({ inCall: false })
+    if (this.joined) this.#socket?.setReady(false, this.member?.headphones ?? true)
     this.joined = false
-    this.#socket?.setReady(false, this.member?.headphones ?? true)
+    // Devices that are still opening are not wanted any more.
+    const turn = ++this.#turn
     void this.#follower.devicesChanged().then(() => {
-      if (!this.joined) this.#closeDevices()
+      if (turn === this.#turn) this.#closeDevices()
     })
+  }
+
+  /** Opens the devices again if one has died, unless a take is running. That one goes on with what is left. */
+  async #checkDevices(): Promise<void> {
+    if (!this.joined || this.takeId || !this.media || isLive(this.media)) return
+    try {
+      await this.openDevices(this.#devices())
+      await this.#follower.devicesChanged()
+    } catch (error) {
+      if (isAbort(error)) return
+      console.error(error)
+      this.backToSetup()
+    }
+  }
+
+  #devices(): Devices {
+    const { camera, microphone, headphones = true } = this.member ?? {}
+    return { headphones, ...(camera && { camera }), ...(microphone && { microphone }) }
   }
 
   /** After a reload in the middle of a call, or when it was reopened, the person need not press Join again. */
   async #rejoin(): Promise<void> {
     if (!this.member?.inCall || this.state?.ended !== false || this.joined || this.rejoining || this.#rejoinFailed) return
     this.rejoining = true
-    const { camera, microphone, headphones = true } = this.member
-    const devices = { headphones, ...(camera && { camera }), ...(microphone && { microphone }) }
+    const devices = this.#devices()
     try {
       await this.openDevices(devices)
       this.rejoining = false
-      if (!this.state.ended && !this.closed) this.join(devices)
-      else this.#closeDevices()
+      this.join(devices)
     } catch (error) {
       // The setup screen takes over and explains.
       console.error(error)
@@ -187,6 +251,7 @@ export class Call {
   }
 
   #closeDevices(): void {
+    this.#turn++
     for (const track of this.media?.getTracks() ?? []) track.stop()
     this.media = null
   }
@@ -196,6 +261,7 @@ export class Call {
     this.#setTrouble(alert.type)
     if (alert.type === 'auth' || !STUCK.includes(alert.type)) return
     const track = (await this.#store.tracks()).find((t) => t.trackId === alert.trackId)
+    // One that was saved before more of it was refused has to be saved again.
     if (track) this.stuck.set(track.trackId, track)
     this.#onChange()
   }
@@ -210,7 +276,17 @@ export class Call {
     this.#most = this.pending ? Math.max(this.#most, this.pending) : 0
     this.timeLeft.add(this.clock.local(), this.pending)
     void this.#keepAwake()
+    // Another tab may have closed before it had sent everything. This one can do it now.
+    if (this.state?.ended && this.pending === 0 && !this.me?.done && Date.now() - this.#lastRecoveryMs > 10_000) void this.#recover()
     this.#onChange()
+  }
+
+  async #recover(): Promise<void> {
+    if (this.#recovering) return
+    this.#recovering = true
+    await recover({ store: this.#store, uploader: this.#recorder.uploader, locks: navigator.locks }).catch(console.error)
+    this.#lastRecoveryMs = Date.now()
+    this.#recovering = false
   }
 
   /** The browser drops the lock whenever the page is hidden, so it is asked for again. */

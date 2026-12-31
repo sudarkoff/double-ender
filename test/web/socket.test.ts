@@ -32,6 +32,9 @@ class FakeSocket extends EventTarget {
   }
 }
 
+const state = (takeId: string | null, ended = false) =>
+  ({ type: 'state', state: { ended, take: takeId && { id: takeId, startedAtMs: 0 } } }) as unknown as ToBrowser
+
 let windowEvents: EventTarget
 beforeEach(() => {
   vi.useFakeTimers()
@@ -50,7 +53,7 @@ function setup() {
   const closed: string[] = []
   const clock = new ServerClock(() => Date.now())
   const socket = new SessionSocket({
-    url: 'wss://x.test/ws', secret: 'abc', clock,
+    url: 'wss://x.test/ws', secret: 'abc', page: 'page1', clock,
     onState: (s) => states.push(s), onOnline: (o) => online.push(o), onClosed: (why) => closed.push(why),
     make: (url, protocols) => {
       const s = new FakeSocket(url, protocols)
@@ -62,9 +65,9 @@ function setup() {
   return { socket, sockets, last, online, states, closed, clock }
 }
 
-test('it pings eight times on opening, then every 30 seconds, and sets the clock', async () => {
+test('it pings eight times on opening, then every 15 seconds, and sets the clock', async () => {
   const { last, clock, online } = setup()
-  expect(last().protocols).toEqual(['double-ender', 'abc'])
+  expect(last().protocols).toEqual(['double-ender', 'abc', 'page1'])
   last().open()
   expect(online).toEqual([true])
   for (let i = 1; i <= 8; i++) {
@@ -74,7 +77,7 @@ test('it pings eight times on opening, then every 30 seconds, and sets the clock
   }
   expect(last().pings()).toHaveLength(8)
   expect(clock.check?.roundTripMs).toBe(0)
-  await vi.advanceTimersByTimeAsync(30_000)
+  await vi.advanceTimersByTimeAsync(15_000)
   expect(last().pings()).toHaveLength(9)
 })
 
@@ -137,14 +140,64 @@ test('Stop pressed offline is sent later, Record is not', async () => {
   socket.command('start')
   socket.command('stop')
   last().open()
+  last().receive(state('t1'))
   const commands = () => last().sent.filter((m) => ['start', 'stop'].includes(m.type)).map((m) => m.type)
   expect(commands()).toEqual(['stop'])
+  last().receive(state(null))
   socket.command('start')
   expect(commands()).toEqual(['stop', 'start'])
   last().close(1006)
   await vi.advanceTimersByTimeAsync(500)
   last().open()
+  last().receive(state(null))
   expect(commands()).toEqual([])
+})
+
+test('Stop pressed on a line that is already dead is sent again, until the take is over', async () => {
+  const { socket, last } = setup()
+  const stops = () => last().sent.filter((m) => m.type === 'stop').length
+  last().open()
+  last().receive(state('t1'))
+  socket.command('stop')
+  expect(stops()).toBe(1)
+  // A state sent before Stop arrived there.
+  last().receive(state('t1'))
+  expect(stops()).toBe(1)
+  // Nothing answers, so within 10 seconds the line is replaced.
+  await vi.advanceTimersByTimeAsync(10_500)
+  last().open()
+  last().receive(state('t1'))
+  expect(stops()).toBe(1)
+  last().receive(state(null))
+  last().close(1006)
+  await vi.advanceTimersByTimeAsync(500)
+  last().open()
+  last().receive(state('t2'))
+  expect(stops()).toBe(0)
+})
+
+test('a kept Stop leaves a later take alone, and End is kept until the call is over', async () => {
+  const { socket, last } = setup()
+  const reconnect = async () => {
+    last().close(1006)
+    await vi.advanceTimersByTimeAsync(500)
+    last().open()
+  }
+  const sent = () => last().sent.filter((m) => m.type === 'stop' || m.type === 'end').map((m) => m.type)
+  last().open()
+  last().receive(state('t1'))
+  socket.command('stop')
+  await reconnect()
+  last().receive(state('t2'))
+  expect(sent()).toEqual([])
+  socket.command('end')
+  await reconnect()
+  last().receive(state(null))
+  expect(sent()).toEqual(['end'])
+  last().receive(state(null, true))
+  await reconnect()
+  last().receive(state(null))
+  expect(sent()).toEqual([])
 })
 
 test.each([

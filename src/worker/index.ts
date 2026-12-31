@@ -127,8 +127,8 @@ async function guestRoute(request: Request, env: Env, path: string[]): Promise<R
   if (!sessionId || !token || rest.length > 0) throw new HttpError(404, 'Not found')
   const session = env.SESSIONS.getByName(sessionId)
   if (request.method === 'GET' && action === undefined) {
-    const { hostName, guestName, ended } = accept(await session.lookUp(token))
-    return Response.json({ sessionId, hostName, guestName, ended })
+    const { participantId, hostName, guestName, ended } = accept(await session.lookUp(token))
+    return Response.json({ sessionId, participantId, hostName, guestName, ended })
   }
   if (request.method === 'POST' && action === 'join') {
     const { consentTextVersion } = await readJson(request)

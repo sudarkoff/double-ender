@@ -8,7 +8,7 @@ const lookUp = (token: string) => exports.default.fetch(new Request(`https://x.t
 
 test('a link names both people, and joining records the consent', async () => {
   const { session, sessionId, token, guest } = await newSession()
-  expect(await json(lookUp(token))).toEqual({ sessionId, hostName: 'George', guestName: 'Sam', ended: false })
+  expect(await json(lookUp(token))).toEqual({ sessionId, participantId: guest.participantId, hostName: 'George', guestName: 'Sam', ended: false })
   const rows = await runInDurableObject(session, (_, s) =>
     s.storage.sql.exec('SELECT consent_at_ms, consent_text_version FROM participants WHERE id = ?', guest.participantId).toArray())
   expect(rows).toEqual([{ consent_at_ms: expect.any(Number), consent_text_version: 1 }])

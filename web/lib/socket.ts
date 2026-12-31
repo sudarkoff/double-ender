@@ -4,7 +4,7 @@ import { CLOSED, type Command, PROTOCOL, type SessionState, type ToBrowser, type
 const WAITS_MS = [500, 1000, 2000, 4000, 5000]
 const FIRST_PINGS = 8
 const PING_GAP_MS = 100
-const PING_EVERY_MS = 30_000
+const PING_EVERY_MS = 15_000
 const QUIET_MS = 10_000
 
 export type ClosedReason = 'taken-over' | 'deleted' | 'refused'
@@ -17,6 +17,8 @@ const FINAL: Record<number, ClosedReason> = {
 interface Options {
   url: string
   secret: string
+  /** Different for every page load, so that the server can tell an old page from a new one. */
+  page: string
   clock: ServerClock
   onState(state: SessionState): void
   onOnline(online: boolean): void
@@ -39,8 +41,9 @@ export class SessionSocket {
   #ready: ToServer | undefined
   #trouble: Trouble | null = null
   readonly #seqs = new Map<string, number>()
-  /** Pressed while offline. */
-  #waiting: Command | undefined
+  #state: SessionState | undefined
+  /** Stop or End, until a state shows that it worked. */
+  #waiting: { type: 'stop' | 'end'; takeId: string | undefined; sent: boolean } | undefined
 
   constructor(options: Options) {
     this.#o = options
@@ -66,9 +69,20 @@ export class SessionSocket {
     this.#send({ type: 'seq', trackId, seq })
   }
 
-  /** Stop and End are kept until the line is back. A late Record would surprise everyone. */
+  /** Stop and End are repeated until they have worked. A late Record would surprise everyone. */
   command(type: Command): void {
-    if (!this.#send({ type }) && (type === 'stop' || type === 'end')) this.#waiting = type
+    const sent = this.#send({ type })
+    this.#waiting = type === 'stop' || type === 'end' ? { type, takeId: this.#state?.take?.id, sent } : undefined
+    // If the line is dead, this finds out soon.
+    if (this.#waiting && sent) this.#ping()
+  }
+
+  #repeatWaiting({ take, ended }: SessionState): void {
+    const waiting = this.#waiting
+    if (!waiting) return
+    const { type, takeId } = waiting
+    if (type === 'end' ? ended : !take || (takeId !== undefined && take.id !== takeId)) this.#waiting = undefined
+    else if (!waiting.sent) waiting.sent = this.#send({ type })
   }
 
   close(): void {
@@ -85,7 +99,7 @@ export class SessionSocket {
     this.#drop()
     if (this.#done) return
     const make = this.#o.make ?? ((url, protocols) => new WebSocket(url, protocols))
-    const socket = make(this.#o.url, [PROTOCOL, this.#o.secret])
+    const socket = make(this.#o.url, [PROTOCOL, this.#o.secret, this.#o.page])
     this.#socket = socket
     const ifCurrent = <E extends Event>(handle: (event: E) => void) => (event: Event) => {
       if (this.#socket === socket) handle(event as E)
@@ -117,8 +131,8 @@ export class SessionSocket {
     if (this.#ready) this.#send(this.#ready)
     if (this.#trouble) this.#send({ type: 'trouble', trouble: this.#trouble })
     for (const [trackId, seq] of this.#seqs) this.#send({ type: 'seq', trackId, seq })
-    if (this.#waiting) this.#send({ type: this.#waiting })
-    this.#waiting = undefined
+    // The first state shows whether it is still needed.
+    if (this.#waiting) this.#waiting.sent = false
     this.#ping()
   }
 
@@ -134,7 +148,11 @@ export class SessionSocket {
   }
 
   #received(message: ToBrowser): void {
-    if (message.type === 'state') this.#o.onState(message.state)
+    if (message.type === 'state') {
+      this.#state = message.state
+      this.#repeatWaiting(message.state)
+      this.#o.onState(message.state)
+    }
     if (message.type !== 'pong') return
     this.#o.clock.sample(message.sentAt, message.serverMs, this.#o.clock.local())
     clearTimeout(this.#quiet)

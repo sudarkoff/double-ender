@@ -6,6 +6,8 @@ interface Options {
   clock: ServerClock
   /** The camera and microphone, once this person has joined with them. */
   media(): MediaStream | null
+  /** False if a camera or microphone has died. Chrome would record the other one alone and say nothing. */
+  isLive(media: MediaStream): boolean
   /** The take being recorded now, if any. */
   onChange(takeId: string | null): void
   onError(error: unknown): void
@@ -36,7 +38,7 @@ export class Follower {
     return this.#follow()
   }
 
-  /** Stops, and follows no more. */
+  /** Stops because another page takes over, and follows no more. */
   leave(): Promise<void> {
     this.#left = true
     return this.#follow()
@@ -56,7 +58,7 @@ export class Follower {
       if (this.#current) {
         this.#current = null
         try {
-          await this.#o.recorder.stop()
+          await this.#o.recorder.stop(this.#left ? 'interrupted' : 'stopped')
         } finally {
           this.#o.onChange(null)
         }
@@ -66,7 +68,7 @@ export class Follower {
       // Things may have changed during the wait.
       const takeId = this.#wanted()
       const media = this.#o.media()
-      if (!takeId || !media || !this.#state || takeId === this.#failed) return
+      if (!takeId || !media || !this.#state || takeId === this.#failed || !this.#o.isLive(media)) return
       const { sessionId, you } = this.#state
       try {
         await this.#o.recorder.start({ sessionId, takeId, participantId: you }, media)

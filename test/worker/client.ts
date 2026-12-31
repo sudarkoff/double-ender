@@ -45,8 +45,8 @@ export const guestJoin = (token: string, consentTextVersion: unknown = 1) =>
   )
 
 /** Opens a socket and gathers what comes in. */
-export async function connect(who: Pick<Member, 'sessionId' | 'secret'>) {
-  const headers = { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `double-ender, ${who.secret}` }
+export async function connect(who: Pick<Member, 'sessionId' | 'secret'>, page: string = crypto.randomUUID()) {
+  const headers = { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `double-ender, ${who.secret}, ${page}` }
   const response = await exports.default.fetch(new Request(`https://x.test/api/s/${who.sessionId}/ws`, { headers }))
   expect(response.status).toBe(101)
   const socket = response.webSocket!

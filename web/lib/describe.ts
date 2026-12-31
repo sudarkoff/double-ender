@@ -51,7 +51,7 @@ export function minutesText(minutes: number | null): string {
 }
 
 export type GuestScreen =
-  | 'consent' | 'connecting' | 'setup' | 'waiting' | 'recording' | 'uploading' | 'done' | 'over' | 'elsewhere' | 'deleted' | 'bad-link'
+  | 'consent' | 'connecting' | 'setup' | 'waiting' | 'recording' | 'uploading' | 'save' | 'rest-elsewhere' | 'done' | 'over' | 'again' | 'elsewhere' | 'deleted' | 'bad-link'
 
 export interface GuestView {
   member: boolean
@@ -59,9 +59,14 @@ export interface GuestView {
   recording: boolean
   /** Uploads this computer still has to make. */
   pending: number
+  /** Files that the server won't take in full, and that this person has or hasn't saved. */
+  unsaved: number
+  saved: number
   ended: boolean
+  /** This page has seen the call end, so nothing may turn on by itself again. */
+  wasOver: boolean
   /** Undefined until the first answer from the server. */
-  me: Pick<Person, 'chunks'> | undefined
+  me: Pick<Person, 'chunks' | 'done'> | undefined
   closed: 'taken-over' | 'deleted' | 'refused' | undefined
 }
 
@@ -72,6 +77,13 @@ export function guestScreen(v: GuestView): GuestScreen {
   if (v.closed === 'taken-over') return 'elsewhere'
   if (!v.member) return v.ended ? 'over' : 'consent'
   if (!v.me) return 'connecting'
-  if (v.ended) return v.pending > 0 ? 'uploading' : v.me.chunks > 0 ? 'done' : 'over'
-  return v.joined ? 'waiting' : 'setup'
+  if (v.ended) {
+    if (v.pending > 0) return 'uploading'
+    if (v.unsaved > 0) return 'save'
+    if (v.saved > 0) return 'done'
+    if (!v.me.done) return 'rest-elsewhere'
+    return v.me.chunks > 0 ? 'done' : 'over'
+  }
+  if (v.joined) return 'waiting'
+  return v.wasOver ? 'again' : 'setup'
 }

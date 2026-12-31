@@ -94,6 +94,8 @@ legend { padding: 0; }
 .badge[data-tone='done'] { background: var(--green); color: #fff; }
 .badge[data-tone='recording'] { background: var(--red); color: #fff; }
 .badge[data-tone='missing'] { background: var(--ink); color: #fff; }
+.notice .quiet { flex: none; }
 .notice { padding: 14px 18px; border-radius: 12px; background: var(--ink); color: #fff; max-width: none; }
 .notice:empty { display: none; }
+[hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .bar > div { transition: none; } }

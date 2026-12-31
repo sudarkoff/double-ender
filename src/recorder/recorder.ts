@@ -2,7 +2,7 @@ import { Capture } from './capture.ts'
 import { pickMimeType } from './mime.ts'
 import type { Store } from './store.ts'
 import { TimeoutError, withTimeout } from './timeout.ts'
-import type { Alert, ChunkMeta, Clock, ClockCheck, Kind, TrackRecord, Transport } from './types.ts'
+import type { Alert, ChunkMeta, Clock, ClockCheck, Ended, Kind, TrackRecord, Transport } from './types.ts'
 import { Uploader } from './uploader.ts'
 
 const MEMORY_CAP = 200 * 1024 * 1024
@@ -72,9 +72,12 @@ export class Recorder {
     }
   }
 
-  /** Resolves when every chunk is saved. Uploads may still be going on. */
-  async stop(): Promise<void> {
-    await Promise.all(Object.values(this.#captures).map((capture) => capture.stop()))
+  /**
+   * Resolves when every chunk is saved. Uploads may still be going on.
+   * Pass 'interrupted' when the take goes on without this browser.
+   */
+  async stop(ended: Exclude<Ended, null> = 'stopped'): Promise<void> {
+    await Promise.all(Object.values(this.#captures).map((capture) => capture.stop(ended)))
     this.uploader.setCamParallel(3)
   }
 

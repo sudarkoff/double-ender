@@ -23,11 +23,11 @@ export function forgetMembership(m: Membership): void {
   localStorage.removeItem(PREFIX + m.participantId)
 }
 
-export function findMembership(sessionId: string, role: Membership['role']): Membership | undefined {
+export function findMembership(sessionId: string, role: Membership['role'], participantId?: string): Membership | undefined {
   return Object.keys(localStorage)
     .filter((key) => key.startsWith(PREFIX))
     .map((key) => JSON.parse(localStorage.getItem(key)!) as Membership)
-    .find((m) => m.sessionId === sessionId && m.role === role)
+    .find((m) => m.sessionId === sessionId && m.role === role && (!participantId || m.participantId === participantId))
 }
 
 export function secretOf(participantId: string): string | undefined {
