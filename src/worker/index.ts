@@ -1,5 +1,6 @@
+import { requireHost } from './access.ts'
 import type { Env } from './env.ts'
-import { accept, bearer, check, HttpError, ID, isToken, readJson, readRecord, readText } from './http.ts'
+import { accept, bearer, check, HttpError, ID, readJson, readRecord, readText } from './http.ts'
 
 export { Library } from './library.ts'
 export { Session } from './session.ts'
@@ -82,7 +83,7 @@ async function listSessions(env: Env): Promise<Response> {
 }
 
 async function hostRoute(request: Request, env: Env, path: string[]): Promise<Response> {
-  if (!(await isToken(bearer(request), env.HOST_TOKEN))) throw new HttpError(401, 'Bad token')
+  await requireHost(request, env)
   const [sessions, id, action, person, ...rest] = path
   if (sessions !== 'sessions' || rest.length > 0) throw new HttpError(404, 'Not found')
   if (id === undefined) {
@@ -180,7 +181,7 @@ const PAGE_HEADERS = {
 
 async function page(request: Request, env: Env, name: 'host' | 'guest'): Promise<Response> {
   const built = await env.ASSETS.fetch(new Request(new URL(`/${name}`, request.url)))
-  return new Response(built.body, { status: built.status, headers: { ...Object.fromEntries(built.headers), ...PAGE_HEADERS } })
+  return new Response(request.method === 'HEAD' ? null : built.body, { status: built.status, headers: { ...Object.fromEntries(built.headers), ...PAGE_HEADERS } })
 }
 
 export default {
@@ -190,7 +191,7 @@ export default {
       if (area === 'host' && path[0] === 'api') return await hostRoute(request, env, path.slice(1))
       if (area === 'guest' && path[0] === 'api') return await guestRoute(request, env, path.slice(1))
       if (area === 'api') return await browserRoute(request, env, path)
-      if (request.method === 'GET') {
+      if (['GET', 'HEAD'].includes(request.method)) {
         if (area === '') return Response.redirect(new URL('/host', request.url).href)
         if ((area === 'host' || area === 'guest') && path.length <= 1) return await page(request, env, area)
       }

@@ -25,6 +25,7 @@
     "wrangler": "4.177.0"
   },
   "dependencies": {
-    "@cloudflare/realtimekit": "2.2.0"
+    "@cloudflare/realtimekit": "2.2.0",
+    "jose": "6.3.1"
   }
 }

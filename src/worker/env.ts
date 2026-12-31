@@ -8,7 +8,10 @@ export interface Env {
   ASSETS: Fetcher
   /** One object that lists the sessions. */
   LIBRARY: DurableObjectNamespace<Library>
-  /** A secret for the host's API, until Cloudflare Access replaces it. Without it every request is refused. */
+  /** Cloudflare Access: `https://<team>.cloudflareaccess.com`, and the application's audience tag. */
+  ACCESS_TEAM?: string
+  ACCESS_AUD?: string
+  /** A secret for the host's API, for running it without Access. With neither, every request is refused. */
   HOST_TOKEN?: string
   /** Backup recordings of the call. RealtimeKit writes here with a key of its own. */
   BACKUPS: R2Bucket
