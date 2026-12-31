@@ -34,6 +34,9 @@ const MAX_TRACKS = 100
 
 const CHUNK_SECONDS = 4
 
+/** The names of people in takes that were made before they changed them. */
+const TAKE_NAMES = 'CREATE TABLE IF NOT EXISTS take_names (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));'
+
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS session (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0,
@@ -52,6 +55,7 @@ const SCHEMA = `
     status TEXT NOT NULL DEFAULT 'waiting', missing_seconds INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS take_people (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));
+  ${TAKE_NAMES}
   CREATE TABLE IF NOT EXISTS tracks (
     id TEXT PRIMARY KEY, take_id TEXT NOT NULL, participant_id TEXT NOT NULL, kind TEXT NOT NULL, mime_type TEXT NOT NULL,
     started_at_ms REAL, reported_seq INTEGER NOT NULL DEFAULT -1, last_seq INTEGER NOT NULL DEFAULT -1, ended TEXT,
@@ -164,10 +168,12 @@ export class Session extends DurableObject<Env> {
     this.#upgrade()
   }
 
-  /** Sessions made before there were time limits lack the columns for them. */
+  /** Older sessions lack what was added later. */
   #upgrade(): void {
     const columns = this.#sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('session')").toArray().map((c) => c.name)
-    if (columns.length === 0 || columns.includes('ended_at_ms')) return
+    if (columns.length === 0) return
+    this.#sql.exec(TAKE_NAMES)
+    if (columns.includes('ended_at_ms')) return
     this.#sql.exec('ALTER TABLE session ADD COLUMN ended_at_ms INTEGER')
     this.#sql.exec('ALTER TABLE session ADD COLUMN active_at_ms INTEGER')
     this.#sql.exec('UPDATE session SET ended_at_ms = coalesce((SELECT max(stopped_at_ms) FROM takes), created_at_ms) WHERE ended = 1')
@@ -217,6 +223,28 @@ export class Session extends DurableObject<Env> {
     this.#room.putOut(participantId)
     this.#broadcast()
     return OK
+  }
+
+  /** Changes how someone shows up from now on. The takes they are already in keep the old name. */
+  async rename(participantId: string, name: string): Promise<Answer> {
+    const session = this.#session()
+    if (!session.ok) return session
+    if (this.#sql.exec('SELECT 1 FROM participants WHERE id = ?', participantId).toArray().length === 0) return refuse(404)
+    const running = this.#runningTake()?.id ?? ''
+    const isRecorded = this.#sql.exec('SELECT 1 FROM take_people WHERE take_id = ? AND participant_id = ?', running, participantId).toArray().length > 0
+    if (isRecorded || this.#sessionRow().ended) return refuse(409)
+    this.#sql.exec(
+      `INSERT OR IGNORE INTO take_names SELECT tp.take_id, p.id, p.name
+       FROM take_people tp JOIN participants p ON p.id = tp.participant_id WHERE p.id = ?`, participantId)
+    this.#sql.exec('UPDATE participants SET name = ? WHERE id = ?', name, participantId)
+    this.#broadcast()
+    return OK
+  }
+
+  async renameSelf(caller: Caller, name: string): Promise<Answer> {
+    const who = await this.#authorize(caller)
+    if (!who.ok) return who
+    return who.revoked ? refuse(403) : this.rename(who.participantId, name)
   }
 
   /** Who a link is for. */
@@ -470,7 +498,7 @@ export class Session extends DurableObject<Env> {
 
   /** Forgets everyone and everything. What stays tells browsers that the session was deleted. */
   #clear(): void {
-    for (const table of ['participants', 'secrets', 'pages', 'takes', 'take_people', 'tracks', 'chunks']) this.#sql.exec(`DELETE FROM ${table}`)
+    for (const table of ['participants', 'secrets', 'pages', 'takes', 'take_people', 'take_names', 'tracks', 'chunks']) this.#sql.exec(`DELETE FROM ${table}`)
     this.#sql.exec("UPDATE session SET title = ''")
     this.#room.clear()
   }
@@ -802,7 +830,8 @@ export class Session extends DurableObject<Env> {
   #load(sessionId: string, row: TakeRow): Take {
     const participants = this.#sql
       .exec<{ id: string; role: Participant['role']; name: string; consent_at_ms: number | null; consent_text_version: number | null; headphones: number }>(
-        'SELECT p.* FROM participants p JOIN take_people tp ON tp.participant_id = p.id WHERE tp.take_id = ? ORDER BY p.rowid', row.id)
+        `SELECT p.*, coalesce(tn.name, p.name) AS name FROM participants p JOIN take_people tp ON tp.participant_id = p.id
+         LEFT JOIN take_names tn ON tn.take_id = tp.take_id AND tn.participant_id = p.id WHERE tp.take_id = ? ORDER BY p.rowid`, row.id)
       .toArray()
       .map((p) => ({
         id: p.id,

@@ -231,7 +231,7 @@ async function openSession(sessionId: string): Promise<void> {
       element,
       update() {
         const invited = guests().filter((g) => g.link)
-        show(invited.map((g) => g.id).join(), () => invited.map(({ id, name }) => {
+        show(invited.map((g) => g.id + g.name).join(), () => invited.map(({ id, name }) => {
           const text = `Copy ${name}’s link`
           const button: HTMLButtonElement = action(text, 'quiet', async () => {
             // Their link may have changed since the button was made.
@@ -245,34 +245,65 @@ async function openSession(sessionId: string): Promise<void> {
   }
 
   /** One line for each person. */
-  function peopleList(canRemove = false) {
+  function peopleList(canChange = false) {
     const element = h('ul', { className: 'people' })
     const show = keyed(element)
-    /** The guest whose line asks something or says how it went. */
-    let special: { id: string; is: 'asking' | 'failed' | 'copied' } | undefined
-    const say = (id: string, is?: 'asking' | 'failed' | 'copied') => {
+    type Special = 'asking' | 'failed' | 'copied' | 'renaming'
+    /** The person whose line asks something or says how it went. */
+    let special: { id: string; is: Special } | undefined
+    const say = (id: string, is?: Special) => {
       special = is && { id, is }
       update()
+    }
+
+    /** The line of someone who is getting another name. */
+    function renaming(p: Person): HTMLElement {
+      const input = h('input', { value: p.name, maxLength: 80, required: true, label: `New name for ${p.name}` })
+      const save = h('button', { className: 'quiet' }, 'Save')
+      const cancel = h('button', { type: 'button', className: 'quiet' }, 'Cancel')
+      cancel.onclick = () => say(p.id)
+      const form = h('form', { className: 'rename' }, input, save, cancel)
+      form.onsubmit = async (event) => {
+        event.preventDefault()
+        const name = input.value.trim()
+        if (!name || name === p.name) return say(p.id)
+        save.disabled = true
+        try {
+          await api(`/${sessionId}/people/${p.id}`, 'PUT', { name })
+          say(p.id)
+        } catch (error) {
+          console.error(error)
+          say(p.id, 'failed')
+        }
+      }
+      return h('li', {}, form)
     }
 
     function buttons(p: Person): HTMLElement[] {
       const is = special?.id === p.id ? special.is : undefined
       const failed = () => say(p.id, 'failed')
       if (is === 'copied') return [h('button', { type: 'button', className: 'quiet', disabled: true }, 'Copied')]
+      const rename = h('button', { type: 'button', className: 'quiet', label: `Rename ${p.name}` }, 'Rename')
+      rename.onclick = () => {
+        say(p.id, 'renaming')
+        element.querySelector('input')?.select()
+      }
+      if (p.role === 'host') return [rename]
       if (!p.link)
         return [action('Copy a new link', 'quiet', async () => {
           await copyLink(sessionId, p)
           say(p.id, 'copied')
           setTimeout(() => special?.id === p.id && special.is === 'copied' && say(p.id), 2000)
         }, failed)]
-      if (is !== 'asking') return [h('button', { type: 'button', className: 'quiet', label: `Remove ${p.name} from the call` }, 'Remove')].map((button) => {
+      if (is !== 'asking') {
+        const button = h('button', { type: 'button', className: 'quiet', label: `Remove ${p.name} from the call` }, 'Remove')
         button.onclick = () => {
           say(p.id, 'asking')
           // The button that was pressed is gone, and this is the harmless one of the two.
           element.querySelector<HTMLButtonElement>('[data-keep]')?.focus()
         }
-        return button
-      })
+        return [rename, button]
+      }
       return [
         action(`Remove ${p.name}`, 'quiet', async () => {
           await api(`/${sessionId}/invites/${p.id}`, 'DELETE')
@@ -288,14 +319,16 @@ async function openSession(sessionId: string): Promise<void> {
       if (!state) return
       const lines = state.people.map((p) => {
         const line = describePerson(p, state)
-        const is = canRemove && special?.id === p.id ? special.is : undefined
+        const is = canChange && special?.id === p.id ? special.is : undefined
         if (is === 'asking' && p.link) line.what = `Remove ${p.name}? They leave the call and their link stops working. What they recorded stays.`
         if (is === 'failed') line.what = 'That didn’t work. Try again.'
         return { p, is, ...line }
       })
-      show(JSON.stringify(lines.map(({ p, is, what, upload }) => [p.id, p.name, p.link, is, what, upload])), () => lines.map(({ p, what, upload }) =>
-        h('li', {}, h('span', { className: 'name' }, p.name), h('span', { className: 'what' }, what), h('span', {}, upload),
-          ...(canRemove && p.role === 'guest' ? buttons(p) : []))))
+      // While someone types a name, their line only changes when the people do.
+      const key = special?.is === 'renaming' ? `renaming ${special.id} ${state.people.map((p) => p.id)}` : JSON.stringify(lines.map(({ p, is, what, upload }) => [p.id, p.name, p.link, is, what, upload]))
+      show(key, () => lines.map(({ p, is, what, upload }) =>
+        is === 'renaming' ? renaming(p) : h('li', {}, h('span', { className: 'name' }, p.name), h('span', { className: 'what' }, what), h('span', {}, upload),
+          ...(canChange ? buttons(p) : []))))
     }
     return { element, update }
   }
@@ -340,7 +373,7 @@ async function openSession(sessionId: string): Promise<void> {
       update() {
         copy.update()
         people.update()
-        showTiles(peopleKey(guests(), call.live), () => [selfTile(me()?.name ?? 'You', call), ...guests().filter((g) => g.connected).map((g) => otherTile(g, call.live))])
+        showTiles(`${me()?.name} ${peopleKey(guests(), call.live)}`, () => [selfTile(me()?.name ?? 'You', call), ...guests().filter((g) => g.connected).map((g) => otherTile(g, call.live))])
         problem.update()
         // A take can run without this computer, for example when its microphone failed.
         stop.hidden = !call.state?.take

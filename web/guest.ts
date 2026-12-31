@@ -37,7 +37,7 @@ async function start(): Promise<void> {
     throw new Error(`${answer.status}`)
   }
   const invite: Invite = found ?? { sessionId: member!.sessionId, participantId: member!.participantId, hostName: member!.hostName ?? 'your host', guestName: member!.guestName ?? '', ended: false }
-  const { hostName } = invite
+  let { hostName, guestName } = invite
 
   const call = await Call.open(() => render())
   /** What the link says since they were put out. */
@@ -61,7 +61,7 @@ async function start(): Promise<void> {
     if (response.status === 409) return location.reload()
     if (!response.ok) throw new Error(`${response.status}`)
     const { sessionId, participantId, secret } = (await response.json()) as Membership
-    member = { sessionId, participantId, secret, role: 'guest', hostName, guestName: invite.guestName }
+    member = { sessionId, participantId, secret, role: 'guest', hostName, guestName }
     saveMembership(member)
     link = undefined
     lastCheckMs = 0
@@ -85,7 +85,7 @@ async function start(): Promise<void> {
         title: 'Is it OK to record you?',
         element: h('main', {}, header(), h('div', { className: 'split' },
           h('div', { className: 'stack' },
-            h('h1', {}, `Hi ${invite.guestName}. First, is it OK to record you?`),
+            h('h1', {}, `Hi ${guestName}. First, is it OK to record you?`),
             h('label', { className: 'consent' }, box, h('span', {}, CONSENT.text)),
             notice, h('div', {}, go), hint),
           h('div', { className: 'tile preview off' }, 'Your camera and microphone are off. They turn on after you agree.'))),
@@ -131,10 +131,10 @@ async function start(): Promise<void> {
         update() {
           stuck.update()
           setText(text, call.me && call.stuck.size === 0 && call.me.stored === call.me.chunks
-            ? `${hostName} has your whole recording. Thank you, ${invite.guestName}.`
+            ? `${hostName} has your whole recording. Thank you, ${guestName}.`
             : call.stuck.size > 0
-              ? `Please send the files you saved to ${hostName}. Thank you, ${invite.guestName}.`
-              : `${hostName} has everything this computer could send. Thank you, ${invite.guestName}.`)
+              ? `Please send the files you saved to ${hostName}. Thank you, ${guestName}.`
+              : `${hostName} has everything this computer could send. Thank you, ${guestName}.`)
         },
       }
     },
@@ -211,6 +211,9 @@ async function start(): Promise<void> {
 
   function render(): void {
     play()
+    // Names can change during the call.
+    hostName = call.state?.people.find((p) => p.role === 'host')?.name ?? hostName
+    guestName = call.me?.name ?? guestName
     const isOut = call.closed === 'refused'
     if (isOut) checkLink()
     const name = guestScreen({
