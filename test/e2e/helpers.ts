@@ -88,7 +88,7 @@ export async function newSession(...guests: string[]) {
   await host.getByLabel('Host token').fill(TOKEN)
   await button(host, 'Sign in').click()
   await button(host, 'New session').click()
-  await host.getByLabel('What is it about?').fill('Sam, on running a team')
+  await host.getByLabel('What is it about?').fill('Automatic test, please don’t open')
   await host.getByLabel(/Who are your guests/).fill(guests.join(', '))
   await host.getByLabel(/Your name/).fill('George')
   await button(host, 'Create session').click()
