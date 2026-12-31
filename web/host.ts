@@ -3,10 +3,10 @@ import './style.css'
 import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
 import { isSupported } from './lib/browser.ts'
 import { Call } from './lib/call.ts'
-import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, timeText, totalLength } from './lib/describe.ts'
+import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, takeStatus, timeText, totalLength } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
-import { clockText, TimeLeft } from './lib/progress.ts'
-import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, unsupported } from './lib/screens.ts'
+import { TimeLeft } from './lib/progress.ts'
+import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, takeScreen, unsupported } from './lib/screens.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
@@ -352,11 +352,7 @@ async function openSession(sessionId: string): Promise<void> {
   }
 
   function recording(): Screen {
-    const time = h('div', { className: 'time' })
-    const tiles = h('div', { className: 'tiles' })
-    const showTiles = keyed(tiles)
-    const [people, notice] = [peopleList(), offline()]
-    const stop = h('button', { type: 'button', className: 'main huge' }, 'Stop')
+    const stop = h('button', { type: 'button', className: 'main' }, 'Stop')
     stop.onclick = () => {
       stop.disabled = true
       call.command('stop')
@@ -375,27 +371,28 @@ async function openSession(sessionId: string): Promise<void> {
     const names = guests().filter((g) => g.connected)
     const large = view(names.length === 1 ? `${names[0]!.name} large` : 'Guests large', false)
     const beside = view('Side by side', true)
+    const screen = takeScreen(guests().length > 0 && h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), stop)
     return {
       tone: 'recording',
       title: 'Recording',
-      element: h('main', {},
-        h('div', { className: 'row between' }, h('h1', { className: 'live' }, 'Recording'),
-          h('div', { className: 'row' }, guests().length > 0 && h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), time)),
-        notice, tiles, h('div', { className: 'row' }, people.element, stop)),
+      element: screen.element,
       update() {
-        people.update()
-        const take = call.state?.take
-        if (take) setText(time, clockText(call.clock.now() - take.startedAtMs))
         large.setAttribute('aria-pressed', String(!side))
         beside.setAttribute('aria-pressed', String(side))
         const others = guests().filter((g) => g.connected)
-        showTiles(`${side} ${peopleKey(others, call.live)}`, () => {
+        screen.showTiles(`${side} ${peopleKey(others, call.live)}`, () => {
           const mine = selfTile(me()?.name ?? 'You', call, side || others.length === 0 ? '' : 'corner')
           const theirs = others.map((g) => otherTile(g, call.live))
           return side ? [mine, ...theirs] : [...theirs, mine]
         })
-        setText(notice, callNotice(call, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.'))
+        const { line, problems } = call.state ? takeStatus(call.state) : { line: '', problems: [] }
+        // While offline, what the server last said about people is old.
+        screen.update(call, call.online ? line : '', [
+          callNotice(call, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.'),
+          ...(call.online ? problems : []),
+        ])
       },
+      close: screen.close,
     }
   }
 

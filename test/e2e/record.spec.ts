@@ -58,7 +58,7 @@ test('a guest whose tab crashes is back in the take by themselves', async () => 
   void cdp.send('Page.crash').catch(() => {})
   await crashed
   await guest.close()
-  await expect(host.locator('.people')).toContainText('Lost contact')
+  await expect(host.locator('.notice')).toContainText('Sam: Lost contact')
 
   const again = await openPage(guestBrowser, link)
   await heading(again, 'Recording')
@@ -180,7 +180,7 @@ test('a camera that dies is back in the next take', async () => {
   await record(host, guest)
   await host.waitForTimeout(5 * SECONDS)
   await unplug()
-  await expect(host.locator('.people')).toContainText('A camera or microphone stopped')
+  await expect(host.locator('.notice')).toContainText('A camera or microphone stopped')
   await host.waitForTimeout(3 * SECONDS)
   await button(host, 'Stop').click()
   await heading(guest, 'You’re in, not recording yet')

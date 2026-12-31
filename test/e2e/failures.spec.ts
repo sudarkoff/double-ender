@@ -37,7 +37,7 @@ test('a guest’s browser is killed with pieces unsent: the host can finish with
   await guestBrowser.setOffline(true)
   await host.waitForTimeout(13 * SECONDS)
   await killBrowser('guest')
-  await expect(host.locator('.people')).toContainText('Lost contact')
+  await expect(host.locator('.notice')).toContainText('Sam: Lost contact')
   await button(host, 'Stop').click()
   await button(host, 'End the call').click()
   await heading(host, 'Waiting for Sam')

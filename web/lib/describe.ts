@@ -34,6 +34,26 @@ export function describePerson(p: Person, state: SessionState): { what: string; 
   return { what: what(), upload }
 }
 
+/** What the host reads during a take: how it goes in one line, and what needs their attention. */
+export function takeStatus(state: SessionState): { line: string; problems: string[] } {
+  const saved: string[] = []
+  const others: string[] = []
+  const problems: string[] = []
+  const people = state.people.filter((p) => p.role === 'host' || p.link !== null)
+  for (const p of people) {
+    const { what } = describePerson(p, state)
+    // The host's own page tells them this one itself, with more detail.
+    if (p.role === 'host' && p.trouble === 'slow-camera') continue
+    if (p.connected && p.ready && !p.trouble) saved.push(p.name)
+    else if (p.trouble || (!p.connected && p.storedToMs)) problems.push(what.startsWith(p.name) ? what : `${p.name}: ${what}`)
+    else others.push(`${p.name}: ${what}`)
+  }
+  const good = saved.length < people.length
+    ? saved.length > 0 && `${joinNames(saved)} ${saved.length === 1 ? 'is' : 'are'} being saved`
+    : saved.length === 1 ? 'Sound and picture are being saved' : 'Everyone is being saved'
+  return { line: [good, ...others].filter(Boolean).join('. '), problems }
+}
+
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
 const missingText = (seconds: number) => (seconds < 120 ? count(seconds, 'second') : count(Math.round(seconds / 60), 'minute'))
 

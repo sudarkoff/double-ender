@@ -263,6 +263,41 @@ test('every screen shows all that the camera sees, in windows of any shape', asy
   await button(host, 'Stop').click()
 })
 
+test('during a take the pictures take up nearly the whole window, and full screen turns on and off', async () => {
+  const { host, guest } = await startCall()
+  await record(host, guest)
+  /** The part of the window that the large pictures cover, without the one in the corner. */
+  const covered = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.tile:not(.corner)')]
+    .map((tile) => (tile.querySelector('.frame') ?? tile).getBoundingClientRect())
+    .reduce((sum, { width, height }) => sum + width * height, 0) / (innerWidth * innerHeight))
+  const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth)
+  // A MacBook in full screen, and a normal window on it.
+  for (const [name, height, least] of [['full', 924, 0.88], ['window', 800, 0.79]] as const) {
+    for (const page of [host, guest]) {
+      await page.setViewportSize({ width: 1470, height })
+      await expect.poll(() => covered(page)).toBeGreaterThan(least)
+      expect(await fits(page)).toBe(true)
+    }
+    await snap(host, `take-host-${name}`)
+    await snap(guest, `take-guest-${name}`)
+  }
+  await button(host, 'Side by side').click()
+  await expect(host.locator('.corner')).toHaveCount(0)
+  await snap(host, 'take-host-side')
+  await host.setViewportSize({ width: 600, height: 900 })
+  await expect(button(host, 'Stop')).toBeInViewport({ ratio: 1 })
+  await snap(host, 'take-host-narrow')
+
+  await button(host, 'Full screen').click()
+  await expect(button(host, 'Exit full screen')).toBeVisible()
+  await button(host, 'Exit full screen').click()
+  await button(host, 'Full screen').click()
+  await expect(button(host, 'Exit full screen')).toBeVisible()
+  await button(host, 'Stop').click()
+  await expect(button(host, 'Record')).toBeVisible()
+  await expect.poll(() => host.evaluate(() => document.fullscreenElement)).toBeNull()
+})
+
 test('a camera that slows down is told to the guest and the host, and a reload fixes it', async () => {
   const { host, guest } = await startCall(async (browser) => void await browser.addInitScript(() => {
     const devices = navigator.mediaDevices
@@ -282,19 +317,22 @@ test('a camera that slows down is told to the guest and the host, and a reload f
     }
   }))
   const warning = guest.getByText('Your camera has slowed down. Reload this page to fix it. The recording so far is safe.')
-  const sam = line(host, 'Sam')
+  const problem = host.locator('.notice')
   await record(host, guest)
   await host.waitForTimeout(9 * SECONDS)
   await expect(warning).toBeHidden()
+  await expect(host.getByText('Everyone is being saved')).toBeVisible()
+  await expect(problem).toBeHidden()
   await guest.evaluate(() => Object.assign(window, { framesPerSecond: 2 }))
   await expect(warning).toBeVisible({ timeout: 30 * SECONDS })
-  await expect(sam).toContainText('Sam’s camera has slowed down. Ask them to reload the page')
-  await expect(line(host, 'George')).toContainText('Sound and picture are being saved')
+  await expect(problem).toHaveText('Sam’s camera has slowed down. Ask them to reload the page')
+  await expect(host.getByText('George is being saved')).toBeVisible()
   await snap(guest, 'guest-slow')
   await snap(host, 'host-slow')
   await guest.reload()
   await heading(guest, 'Recording')
-  await expect(sam).toContainText('Sound and picture are being saved')
+  await expect(host.getByText('Everyone is being saved')).toBeVisible()
+  await expect(problem).toBeHidden()
   await expect(warning).toBeHidden()
   await button(host, 'Stop').click()
   await button(host, 'End the call').click()

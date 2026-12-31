@@ -3,7 +3,9 @@ import type { Person } from '../../src/shared/protocol.ts'
 import { isSafari } from './browser.ts'
 import { type Call, isAbort } from './call.ts'
 import type { LiveCall } from './live.ts'
+import { bestColumns } from './layout.ts'
 import { type Devices, type Level, levelHint, watchLevel } from './media.ts'
+import { clockText } from './progress.ts'
 import { action, h, progressBar, type Screen, setText } from './ui.ts'
 
 export const unsupported = 'This needs an up-to-date Chrome, Edge or Safari on a laptop or desktop computer.'
@@ -38,7 +40,8 @@ export const selfView = (stream: MediaStream | null) => view(stream, 'Your camer
 
 /** A picture with a name on it, or only the name until there is a picture. */
 function tile(name: string, video: HTMLVideoElement | null, className = ''): HTMLElement {
-  return h('div', { className: `tile ${className}` }, video ?? h('div', { className: 'big' }, name), video && h('div', { className: 'who' }, name))
+  return h('div', { className: `tile ${className}` },
+    video ? h('div', { className: 'frame' }, video, h('div', { className: 'who' }, name)) : h('div', { className: 'big' }, name))
 }
 
 export const selfTile = (name: string, call: Call, className = '') => tile(name, call.media && selfView(call.media), className)
@@ -91,6 +94,58 @@ export function keyed(element: HTMLElement) {
 
 export function peopleKey(people: Person[], live: LiveCall): string {
   return people.map((p) => `${p.id}:${p.connected}:${live.others.get(p.id)?.video?.id}`).join()
+}
+
+function fullScreenButton() {
+  const root = document.documentElement
+  const button = h('button', { type: 'button', className: 'quiet' })
+  const update = () => setText(button, document.fullscreenElement ? 'Exit full screen' : 'Full screen')
+  button.hidden = !document.fullscreenEnabled
+  button.onclick = () => void (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(console.error)
+  document.addEventListener('fullscreenchange', update)
+  update()
+  return {
+    button,
+    close() {
+      document.removeEventListener('fullscreenchange', update)
+      // The next screens have no button for it.
+      if (document.fullscreenElement) document.exitFullscreen().catch(console.error)
+    },
+  }
+}
+
+/** The screen during a take: the pictures get all the room, and the rest is in one bar below them. */
+export function takeScreen(...controls: (HTMLElement | false)[]) {
+  const tiles = h('div', { className: 'tiles' })
+  const notice = h('p', { className: 'notice', role: 'status' })
+  const time = h('div', { className: 'time' })
+  const line = h('p', { className: 'line' })
+  const full = fullScreenButton()
+  const show = keyed(tiles)
+  const arrange = () => {
+    const inCorner = tiles.childElementCount === 2 && tiles.querySelector('.corner') ? 1 : 0
+    tiles.style.setProperty('--columns', String(bestColumns(tiles.childElementCount - inCorner, tiles.clientWidth, tiles.clientHeight)))
+  }
+  const observer = new ResizeObserver(arrange)
+  observer.observe(tiles)
+  return {
+    element: h('main', { className: 'take' }, tiles, notice,
+      h('div', { className: 'controls' }, h('h1', {}, 'Recording'), time, line, full.button, ...controls)),
+    showTiles(key: string, build: () => HTMLElement[]) {
+      show(key, build)
+      arrange()
+    },
+    update(call: Call, text: string, notices: string[]) {
+      const { take } = call.state ?? {}
+      if (take) setText(time, clockText(call.clock.now() - take.startedAtMs))
+      setText(line, text)
+      setText(notice, notices.filter(Boolean).join('\n'))
+    },
+    close() {
+      observer.disconnect()
+      full.close()
+    },
+  }
 }
 
 interface SetupOptions {
