@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { type BrowserContext, expect, type Page } from '@playwright/test'
-import { button, end, fetchTakes, heading, joinAsGuest, newSession, probe, record, SECONDS, snap, startCall, test } from './helpers.ts'
+import { button, end, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, probe, record, SECONDS, snap, startCall, test } from './helpers.ts'
 
 test.skip(!process.env.CALL_ENV, 'Real calls need CALL_ENV, see playwright.config.ts')
 
@@ -91,7 +91,7 @@ test('three guests all see and hear each other', async () => {
   const { host, hostBrowser, links } = await newSession('Ann', 'Bo', 'Cy')
   await watchSound(hostBrowser)
   await host.reload()
-  await button(host, 'Join').click()
+  await joinAsHost(host)
   const guests = []
   for (const [i, link] of links.entries()) guests.push((await joinAsGuest(`guest-${i}`, link, watchSound)).guest)
   await expectCall(host, 'Ann', 'Bo', 'Cy')

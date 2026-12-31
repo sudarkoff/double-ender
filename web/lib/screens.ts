@@ -92,13 +92,15 @@ interface SetupOptions {
   call: Call
   heading: string
   button: string
+  /** Shown above everything else. */
+  top?: HTMLElement
   /** Shown under the button. */
   extra?: HTMLElement
   updateExtra?(): void
 }
 
 /** Choosing and checking the camera and microphone. */
-export function setupScreen({ call, heading, button, extra, updateExtra }: SetupOptions): Screen {
+export function setupScreen({ call, heading, button, top, extra, updateExtra }: SetupOptions): Screen {
   const devices: Devices = {
     headphones: call.member?.headphones ?? true,
     ...(call.member?.camera && { camera: call.member.camera }),
@@ -170,6 +172,7 @@ export function setupScreen({ call, heading, button, extra, updateExtra }: Setup
     tone: 'calm',
     title: heading,
     element: h('main', {},
+      top,
       h('div', { className: 'split' },
         h('div', { className: 'stack' }, preview, h('div', { className: 'row' }, h('span', { className: 'name' }, 'Your mic'), level.element, levelText)),
         h('div', { className: 'stack' },

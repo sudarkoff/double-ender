@@ -104,6 +104,14 @@ export async function newSession(...guests: string[]) {
   return { hostBrowser, host, sessionId, links }
 }
 
+/** From the page with the links into the call. Without guests there are no links. */
+export async function joinAsHost(host: Page) {
+  const setUp = button(host, 'Set up camera and mic')
+  await expect(setUp.or(button(host, 'Join'))).toBeVisible()
+  if (await setUp.isVisible()) await setUp.click()
+  await button(host, 'Join').click()
+}
+
 export async function agree(guest: Page) {
   await guest.getByRole('checkbox').check()
   await button(guest, 'Turn on camera and mic').click()
@@ -129,7 +137,7 @@ export async function startCall(prepare?: Prepare) {
     await prepare(hostBrowser)
     await host.reload()
   }
-  await button(host, 'Join').click()
+  await joinAsHost(host)
   const { guestBrowser, guest } = await joinAsGuest('guest', link!, prepare)
   await expect(host.locator('.people li').filter({ hasText: 'Sam' })).toContainText('Ready')
   return { hostBrowser, host, guestBrowser, guest, sessionId, link: link! }

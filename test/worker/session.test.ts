@@ -303,3 +303,30 @@ test('the manifest shows how each clock was set', async () => {
   const [manifest] = await manifests()
   expect(manifest?.tracks).toMatchObject([{ clock: { offsetMs: -412, roundTripMs: 38 } }, { clock: null }])
 })
+
+test('the numbers of a finished session', async () => {
+  const pressed = Date.now()
+  const { host, takeId, mic, cam } = await recording()
+  const guest = await person('guest')
+  await ok(session.registerTrack(host, { ...cam, settings: { video: { width: 1920, height: 1080, frameRate: 30 }, audio: {} } }))
+  await ok(session.recordChunk(host, 'cam', { ...chunk(0), bytes: 4000 }))
+  await ok(session.recordChunk(host, 'mic', { ...chunk(0), bytes: 50 }))
+  await runInDurableObject(session, (_, s) => void s.storage.sql.exec('UPDATE takes SET record_pressed_at_ms = record_pressed_at_ms - 90000'))
+  await ok(session.stopTake(takeId))
+  await ok(session.completeTrack(host, done(cam, 0)))
+  await ok(session.completeTrack(host, done(mic, 0)))
+  const { takes } = await ok(session.summary())
+  expect(takes).toEqual([{ id: takeId, status: 'complete', missingSeconds: 0, startedAtMs: expect.any(Number), durationMs: expect.any(Number) }])
+  expect(Math.abs(takes[0]!.startedAtMs - (pressed - 90_000))).toBeLessThan(5000)
+  expect(Math.abs(takes[0]!.durationMs - 90_000)).toBeLessThan(5000)
+  // Someone who recorded nothing isn't listed.
+  expect(guest.participantId).not.toBe(host.participantId)
+  expect((await ok(session.stats())).people).toEqual([{ id: host.participantId, name: 'host', bytes: 4050, picture: { width: 1920, height: 1080, frameRate: 30 } }])
+})
+
+test('numbers from a browser that says nothing sensible about its camera', async () => {
+  const { host } = await recording()
+  await ok(session.recordChunk(host, 'mic', chunk(0)))
+  await ok(session.recordChunk(host, 'cam', chunk(0)))
+  expect((await ok(session.stats())).people).toMatchObject([{ bytes: 6, picture: null }])
+})
