@@ -105,6 +105,8 @@ export class Call {
 
   /** How much has been sent since the line was last empty. */
   get percentSent(): number {
+    // More may have been recorded since the last tick.
+    this.#most = Math.max(this.#most, this.pending)
     return this.#most ? Math.floor(100 * (1 - this.pending / this.#most)) : 100
   }
 

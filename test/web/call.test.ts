@@ -146,3 +146,15 @@ test('a camera that dies during a take is opened again after it, and without one
   await new Promise((r) => setTimeout(r, 20))
   expect(call).toMatchObject({ joined: false, takeId: null })
 })
+
+test('the part that was sent never goes below zero while more is recorded', async () => {
+  vi.stubGlobal('fetch', () => new Promise(() => {}))
+  const call = await inCall()
+  state(take('t1'))
+  await expect.poll(() => call.takeId).toBe('t1')
+  for (const r of recorders) r.begin()
+  await new Promise((r) => setTimeout(r, 1100))
+  for (let i = 0; i < 4; i++) recorders[0]!.data('x')
+  expect(call.pending).toBeGreaterThan(3)
+  expect(call.percentSent).toBe(0)
+})
