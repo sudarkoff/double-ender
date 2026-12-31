@@ -96,9 +96,9 @@ function sessionList(sessions: Summary[]): Screen {
   })
   return {
     tone: 'calm',
-    title: 'Sessions',
+    title: 'Recording Sessions',
     element: h('main', {},
-      h('div', { className: 'row between' }, h('h1', {}, 'Sessions'),
+      h('div', { className: 'row between' }, h('h1', {}, 'Recording Sessions'),
         action('New session', 'main', () => stage.show('new', newSession), console.error)),
       rows.length ? h('ul', { className: 'sessions' }, ...rows) : h('p', { className: 'lead' }, 'Make a session for your first episode, then send your guest their link.')),
   }
@@ -336,7 +336,7 @@ async function openSession(sessionId: string): Promise<void> {
         finish.hidden = done()
         setText(heading, done() ? (badge() === 'Complete' ? 'Everything is here' : badge()) : waiting.length ? `Waiting for ${names}` : 'Almost there')
         setText(text, done()
-          ? state.takes.length ? `${state.takes.length === 1 ? 'The take is' : 'Every take is'} ready for your editing agent.` : 'The call is over.'
+          ? state.takes.length ? `${state.takes.length === 1 ? 'The take is' : 'Every take is'} ready.` : 'The call is over.'
           : waiting.some((p) => p.role === 'guest' && !p.connected && p.link)
             ? 'Someone left before their upload was done. Send them the same link again, to open in the same browser.'
             : 'The uploads are still going. Keep this page open until your own is done.')
