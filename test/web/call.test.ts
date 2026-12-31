@@ -1,14 +1,21 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { Uploader } from '../../src/recorder/uploader.ts'
 import type { SessionState } from '../../src/shared/protocol.ts'
 import { Call } from '../../web/lib/call.ts'
 import { FakeMediaRecorder, FakeStream, FakeTrack } from '../recorder/fakes.ts'
+
+const sdk = vi.hoisted(() => ({ init: async (_: object): Promise<object> => ({}) }))
+vi.mock('@cloudflare/realtimekit', () => ({ default: { init: (options: object) => sdk.init(options) } }))
 
 class LiveTrack extends FakeTrack {
   readyState = 'live'
   stop() {
     this.readyState = 'ended'
+  }
+  clone() {
+    return new LiveTrack(this.kind as 'video')
   }
   override unplug() {
     this.readyState = 'ended'
@@ -34,6 +41,7 @@ beforeEach(() => {
   streams = []
   recorders = []
   openCamera = async () => {}
+  sdk.init = () => Promise.reject(new Error('No live call'))
   saved.clear()
   vi.stubGlobal('indexedDB', new IDBFactory())
   vi.stubGlobal('addEventListener', () => {})
@@ -157,4 +165,99 @@ test('the part that was sent never goes below zero while more is recorded', asyn
   for (let i = 0; i < 4; i++) recorders[0]!.data('x')
   expect(call.pending).toBeGreaterThan(3)
   expect(call.percentSent).toBe(0)
+})
+
+/** A live call that only notes what happens to it. */
+function fakeMeeting() {
+  const handlers = new Map<string, (payload: object) => void>()
+  const target = { on: (event: string, handler: (payload: object) => void) => void handlers.set(event, handler) }
+  const meeting = {
+    left: 0,
+    self: {
+      ...target, videoEnabled: false, audioEnabled: false, sent: [] as unknown[],
+      async enableVideo(track: unknown) { this.videoEnabled = true; this.sent.push(track) },
+      async enableAudio(track: unknown) { this.audioEnabled = true; this.sent.push(track) },
+      async disableVideo() { this.videoEnabled = false },
+      async disableAudio() { this.audioEnabled = false },
+    },
+    meta: target,
+    participants: { joined: { ...target, toArray: () => [] } },
+    join: async () => {},
+    leave: async () => void meeting.left++,
+    emit: (event: string, payload: object) => handlers.get(event)!(payload),
+  }
+  return meeting
+}
+
+test('the live call starts on Join, not before, and is left when the call ends', async () => {
+  const meeting = fakeMeeting()
+  const tokens: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    tokens.push(`${init.method} ${url} ${new Headers(init.headers).get('Authorization')}`)
+    return Response.json({ token: 'token' })
+  })
+  let options = {}
+  sdk.init = async (o) => {
+    options = o
+    return meeting
+  }
+  const call = await connected()
+  await call.openDevices({ headphones: true })
+  await new Promise((r) => setTimeout(r, 20))
+  expect(tokens).toEqual([])
+  call.join({ headphones: true })
+  await expect.poll(() => call.live.state).toBe('on')
+  expect(tokens).toEqual(['POST /api/s/s/call Bearer x'])
+  expect(options).toMatchObject({ authToken: 'token' })
+  expect(meeting.self.sent).toHaveLength(2)
+  expect(meeting.self.sent).not.toContain(streams[0]![0])
+  state({ ended: true })
+  await expect.poll(() => meeting.left).toBe(1)
+  expect(call.live.state).toBe('off')
+})
+
+test('it is also left when this person joins in another window', async () => {
+  const meeting = fakeMeeting()
+  vi.stubGlobal('fetch', async () => Response.json({ token: 'token' }))
+  sdk.init = async () => meeting
+  const call = await inCall()
+  await expect.poll(() => call.live.state).toBe('on')
+  socket.dispatchEvent(Object.assign(new Event('close'), { code: 4001 }))
+  await expect.poll(() => meeting.left).toBe(1)
+})
+
+test('without the live call everything is recorded all the same, and the page can say so', async () => {
+  vi.stubGlobal('fetch', async (url: string) => new Response('No', { status: url.endsWith('/call') ? 502 : 200 }))
+  const call = await inCall()
+  expect(call.isCallDown).toBe(false)
+  state(take('t1'))
+  await expect.poll(() => call.takeId).toBe('t1')
+  expect(recorders).toHaveLength(2)
+  const now = Date.now()
+  vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5100)
+  expect(call.isCallDown).toBe(true)
+  vi.restoreAllMocks()
+  expect(Date.now()).toBeGreaterThanOrEqual(now)
+  state({ ended: true })
+  expect(call.isCallDown).toBe(false)
+})
+
+test('a struggling call holds the video uploads, and leaving it lets them go', async () => {
+  const meeting = fakeMeeting()
+  const holds: boolean[] = []
+  vi.spyOn(Uploader.prototype, 'holdCam').mockImplementation((hold) => void holds.push(hold))
+  vi.stubGlobal('fetch', async () => Response.json({ token: 'token' }))
+  sdk.init = async () => meeting
+  const call = await inCall()
+  await expect.poll(() => call.live.state).toBe('on')
+  const from = performance.now()
+  const clock = vi.spyOn(performance, 'now')
+  for (const ms of [0, 5000]) {
+    clock.mockReturnValue(from + ms)
+    meeting.emit('mediaScoreUpdate', { kind: 'video', isScreenshare: false, score: 2, scoreStats: { packetsLostPercentage: 0 } })
+  }
+  expect(holds).toEqual([true])
+  state({ ended: true })
+  expect(holds).toEqual([true, false])
+  vi.restoreAllMocks()
 })

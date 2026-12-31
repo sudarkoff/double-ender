@@ -1,5 +1,6 @@
 import type { Person } from '../../src/shared/protocol.ts'
 import { type Call, isAbort } from './call.ts'
+import type { LiveCall } from './live.ts'
 import { type Devices, type Level, levelHint, watchLevel } from './media.ts'
 import { action, h, progressBar, type Screen, setText } from './ui.ts'
 
@@ -20,17 +21,56 @@ export function mediaError(error: unknown): string {
   return 'Something went wrong. Reload the page and try again.'
 }
 
-export function selfView(stream: MediaStream | null): HTMLVideoElement {
-  const video = h('video', { muted: true, autoplay: true, playsInline: true, label: 'Your camera' })
+/** Muted, because the sound of the others comes from `playOthers`. */
+function view(stream: MediaStream | null, label: string, className = ''): HTMLVideoElement {
+  const video = h('video', { className, muted: true, autoplay: true, playsInline: true, label })
   video.srcObject = stream
   return video
 }
 
-export function tile(name: string, stream?: MediaStream | null, className = ''): HTMLElement {
-  // The other side's picture comes with the live call.
-  return h('div', { className: `tile ${className}` },
-    stream ? selfView(stream) : h('div', { className: 'big' }, name),
-    stream ? h('div', { className: 'who' }, name) : null)
+/** Mirrored, as people know themselves. */
+export const selfView = (stream: MediaStream | null) => view(stream, 'Your camera', 'mirror')
+
+/** A picture with a name on it, or only the name until there is a picture. */
+function tile(name: string, video: HTMLVideoElement | null, className = ''): HTMLElement {
+  return h('div', { className: `tile ${className}` }, video ?? h('div', { className: 'big' }, name), video && h('div', { className: 'who' }, name))
+}
+
+export const selfTile = (name: string, call: Call, className = '') => tile(name, call.media && selfView(call.media), className)
+
+export function otherTile(person: Person, live: LiveCall): HTMLElement {
+  const track = live.others.get(person.id)?.video
+  return tile(person.name, track ? view(new MediaStream([track]), person.name) : null)
+}
+
+/** Plays everyone's sound. The players are not part of any screen, so a change of screens doesn't interrupt them. */
+export function playOthers(live: LiveCall): () => void {
+  const players = new Map<string, { track: MediaStreamTrack; audio: HTMLAudioElement }>()
+  return () => {
+    for (const [id, { track, audio }] of players) {
+      if (live.others.get(id)?.audio === track) continue
+      audio.srcObject = null
+      players.delete(id)
+    }
+    for (const { id, audio: track } of live.others.values()) {
+      if (!track) continue
+      let player = players.get(id)
+      if (!player) {
+        player = { track, audio: new Audio() }
+        player.audio.srcObject = new MediaStream([track])
+        players.set(id, player)
+      }
+      // Chrome may refuse until the person has clicked something, so the next update tries again.
+      if (player.audio.paused) player.audio.play().catch(() => {})
+    }
+  }
+}
+
+/** What to say when the call or its backup is in trouble. The recording comes first, so being offline does too. */
+export function callNotice(call: Call, offline: string): string {
+  if (!call.online) return offline
+  if (call.isCallDown) return 'You can’t see or hear each other yet. We’re connecting the call. Recording works either way.'
+  return call.state?.backup === 'failed' ? 'The backup of the call isn’t running. The real recording is fine.' : ''
 }
 
 /** Rebuilds the children only when `key` changes, so that videos don't flicker. */
@@ -43,8 +83,8 @@ export function keyed(element: HTMLElement) {
   }
 }
 
-export function peopleKey(people: Person[]): string {
-  return people.map((p) => `${p.id}:${p.connected}`).join()
+export function peopleKey(people: Person[], live: LiveCall): string {
+  return people.map((p) => `${p.id}:${p.connected}:${live.others.get(p.id)?.video?.id}`).join()
 }
 
 interface SetupOptions {

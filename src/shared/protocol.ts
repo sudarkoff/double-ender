@@ -52,6 +52,9 @@ export interface Person {
   storedToMs: number | null
 }
 
+/** The backup recording of the call during a take. */
+export type Backup = 'off' | 'starting' | 'on' | 'failed'
+
 export interface SessionState {
   sessionId: string
   title: string
@@ -61,6 +64,8 @@ export interface SessionState {
   take: { id: string; startedAtMs: number } | null
   takes: TakeSummary[]
   people: Person[]
+  /** Only the host is told. For guests it is always 'off'. */
+  backup: Backup
 }
 
 export interface Summary {

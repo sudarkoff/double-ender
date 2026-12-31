@@ -9,7 +9,16 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: './wrangler.jsonc' },
-            miniflare: { bindings: { HOST_TOKEN: 'host-token' } },
+            miniflare: {
+              bindings: {
+                HOST_TOKEN: 'host-token',
+                CF_ACCOUNT_ID: 'account',
+                REALTIME_APP_ID: 'app',
+                REALTIME_API_TOKEN: 'api-token',
+                BACKUP_ACCESS_KEY_ID: 'backup-key',
+                BACKUP_SECRET_ACCESS_KEY: 'backup-secret',
+              },
+            },
           }),
         ],
         test: { name: 'worker', include: ['test/worker/**/*.test.ts'] },

@@ -1,0 +1,165 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
+import { type BrowserContext, expect, type Page } from '@playwright/test'
+import { button, end, fetchTakes, heading, joinAsGuest, newSession, probe, record, SECONDS, snap, startCall, test } from './helpers.ts'
+
+test.skip(!process.env.CALL_ENV, 'Real calls need CALL_ENV, see playwright.config.ts')
+
+/** The players are not in the page, so this keeps track of them. */
+async function watchSound(browser: BrowserContext): Promise<void> {
+  await browser.addInitScript(() => {
+    const players = new Set<HTMLMediaElement>()
+    Object.assign(window, { players })
+    const { play } = HTMLMediaElement.prototype
+    HTMLMediaElement.prototype.play = function () {
+      if (this instanceof HTMLAudioElement) players.add(this)
+      return play.call(this)
+    }
+  })
+}
+
+/** How many other people are heard: players that play, and whose sound is not silence. */
+const heard = (page: Page) => page.evaluate(async () => {
+  const players = [...(window as unknown as { players: Set<HTMLMediaElement> }).players].filter((p) => p.srcObject && !p.paused && !p.muted)
+  const audio = new AudioContext()
+  const loud = await Promise.all(players.map(async (player) => {
+    const analyser = new AnalyserNode(audio)
+    audio.createMediaStreamSource(player.srcObject as MediaStream).connect(analyser)
+    await new Promise((r) => setTimeout(r, 300))
+    const samples = new Float32Array(analyser.fftSize)
+    analyser.getFloatTimeDomainData(samples)
+    return samples.some((s) => Math.abs(s) > 0.005)
+  }))
+  await audio.close()
+  return loud.filter(Boolean).length
+})
+
+/** The names of the other people whose pictures move. */
+const seen = (page: Page) => page.evaluate(async () => {
+  const videos = [...document.querySelectorAll<HTMLVideoElement>('.tile video:not(.mirror)')]
+  const frames = () => videos.map((v) => v.getVideoPlaybackQuality().totalVideoFrames)
+  const before = frames()
+  await new Promise((r) => setTimeout(r, 500))
+  const after = frames()
+  return videos.filter((_, i) => after[i]! > before[i]! + 5).map((v) => v.getAttribute('aria-label')).sort()
+})
+
+async function expectCall(page: Page, ...names: string[]): Promise<void> {
+  await expect.poll(() => seen(page), { timeout: 45_000 }).toEqual(names)
+  await expect.poll(() => heard(page), { timeout: 15_000 }).toBe(names.length)
+}
+
+test('two people see and hear each other, and it leaves the recording as it was', async () => {
+  const { host, guest, sessionId } = await startCall(watchSound)
+  await expectCall(host, 'Sam')
+  await expectCall(guest, 'George')
+  await snap(host, 'call-host-ready')
+  await record(host, guest)
+  // Nothing else may happen now, because even a screenshot costs a frame or two.
+  await host.waitForTimeout(15 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.report.match(/missing: none/g)).toHaveLength(4)
+  for (const person of ['George', 'Sam']) {
+    const { file } = take!.tracks(person, 'cam')[0]!
+    expect(probe('stream=codec_name,width,height,channels', file).split(/\s+/).sort()).toEqual([expect.stringMatching(/,2$/), 'h264,1920,1080'])
+    const times = probe('packet=codec_type,pts_time', file).split('\n').filter((l) => l.startsWith('video,')).map((l) => Number(l.split(',')[1])).sort((a, b) => a - b)
+    const longest = Math.max(...times.slice(1).map((t, i) => t - times[i]!))
+    console.log(person, times.length, 'frames, longest gap', longest)
+    expect(times.length / (times.at(-1)! - times[0]!)).toBeGreaterThan(29)
+    // Both ends share this computer, which costs a few frames. Two computers are the real test.
+    expect(longest).toBeLessThan(0.3)
+  }
+})
+
+test('a guest who reloads is there once, and comes back by themselves', async () => {
+  const { host, guest } = await startCall(watchSound)
+  await expectCall(host, 'Sam')
+  await record(host, guest)
+  await guest.reload()
+  await heading(guest, 'Recording')
+  await expectCall(guest, 'George')
+  await expectCall(host, 'Sam')
+  await snap(host, 'call-host-recording')
+  await snap(guest, 'call-guest-recording')
+})
+
+test('three guests all see and hear each other', async () => {
+  const { host, hostBrowser, links } = await newSession('Ann', 'Bo', 'Cy')
+  await watchSound(hostBrowser)
+  await host.reload()
+  await button(host, 'Join').click()
+  const guests = []
+  for (const [i, link] of links.entries()) guests.push((await joinAsGuest(`guest-${i}`, link, watchSound)).guest)
+  await expectCall(host, 'Ann', 'Bo', 'Cy')
+  const names = ['Ann', 'Bo', 'Cy', 'George']
+  const views = await Promise.all(guests.map(async (guest) => {
+    await expect.poll(async () => (await seen(guest)).length, { timeout: 45_000 }).toBe(3)
+    await expect.poll(() => heard(guest)).toBe(3)
+    return seen(guest)
+  }))
+  expect(views.map((view) => names.find((n) => !view.includes(n))).sort()).toEqual(['Ann', 'Bo', 'Cy'])
+  // Nobody's picture covers another's.
+  for (const page of [host, guests[0]!]) {
+    const boxes = await page.locator('.tile').evaluateAll((tiles) => tiles.map((t) => t.getBoundingClientRect().toJSON() as DOMRect))
+    expect(boxes).toHaveLength(4)
+    expect(boxes.filter((a, i) => boxes.some((b, j) => i < j && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))).toEqual([])
+  }
+  await snap(host, 'call-host-three')
+  await snap(guests[0]!, 'call-guest-three')
+})
+
+test('the call comes back by itself after 20 seconds without a network', async () => {
+  const { host, guest, guestBrowser } = await startCall(watchSound)
+  await expectCall(guest, 'George')
+  await guestBrowser.setOffline(true)
+  await guest.waitForTimeout(20 * SECONDS)
+  await guestBrowser.setOffline(false)
+  await expectCall(guest, 'George')
+  await expectCall(host, 'Sam')
+})
+
+/** The real bucket of the backups, also when the Worker runs on this computer. */
+function backups() {
+  const env = parseEnv(readFileSync(process.env.CALL_ENV!, 'utf8'))
+  const request = (path: string, ...args: string[]) => execFileSync('curl', [
+    '--silent', '--show-error', '--fail', '--aws-sigv4', 'aws:amz:auto:s3', '--header', 'x-amz-content-sha256: UNSIGNED-PAYLOAD', '--config', '-', ...args,
+    `https://${env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com/double-ender-backups${path}`,
+  ], { encoding: 'utf8', input: `user = "${env.BACKUP_ACCESS_KEY_ID}:${env.BACKUP_SECRET_ACCESS_KEY}"` })
+  return {
+    list: (prefix: string) => [...request(`?list-type=2&prefix=${encodeURIComponent(prefix)}`).matchAll(/<Key>(.*?)<\/Key>/g)].map((m) => m[1]!),
+    download: (key: string, file: string) => request(`/${key}`, '--output', file),
+    remove: (key: string) => request(`/${key}`, '--request', 'DELETE'),
+  }
+}
+
+test('each take has a backup of the call in the bucket, also when they follow each other closely', async ({}, info) => {
+  const { host, guest, sessionId } = await startCall(watchSound)
+  await expectCall(host, 'Sam')
+  await record(host, guest)
+  await host.waitForTimeout(20 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await record(host, guest)
+  await host.waitForTimeout(20 * SECONDS)
+  await expect(host.getByText('The backup of the call isn’t running')).toHaveCount(0)
+  await button(host, 'Stop').click()
+  await end(host, guest)
+  const bucket = backups()
+  const videos = () => bucket.list(`call/${sessionId}/`).filter((key) => key.endsWith('.mp4'))
+  await expect.poll(videos, { timeout: 100_000, intervals: [3000] }).toHaveLength(2)
+  console.log(bucket.list(`call/${sessionId}/`))
+  for (const [i, key] of videos().entries()) {
+    const file = info.outputPath(`backup-${i}.mp4`)
+    bucket.download(key, file)
+    const [streams, seconds] = [probe('stream=codec_type,width,height', file), Number(probe('format=duration', file))]
+    console.log(streams.split(/\s+/), seconds)
+    expect(streams).toContain('video')
+    expect(streams).toContain('audio')
+    expect(seconds).toBeGreaterThan(8)
+  }
+  for (const key of bucket.list(`call/${sessionId}/`)) bucket.remove(key)
+})

@@ -58,10 +58,12 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 
 .tiles { position: relative; flex: 1; min-height: 340px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
 .tile { position: relative; overflow: hidden; border-radius: 12px; background: var(--mist-deep); color: var(--ink); display: grid; place-items: center; min-height: 0; }
-.tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tile .mirror { transform: scaleX(-1); }
 .tile .who { position: absolute; left: 12px; bottom: 12px; padding: 4px 12px; border-radius: 14px; background: var(--ink); color: #fff; font-size: 16px; font-weight: 600; }
 .tile .big { font-size: clamp(40px, 6vw, 80px); font-weight: 800; letter-spacing: -0.035em; }
-.tiles .corner { position: absolute; right: 20px; bottom: 20px; width: 22%; min-width: 150px; aspect-ratio: 4 / 3; box-shadow: 0 0 0 4px var(--bg); }
+/* Among three or more it would cover somebody, so there it is a picture like the others. */
+.tiles:not(:has(> :nth-child(3))) .corner { position: absolute; right: 20px; bottom: 20px; width: 22%; min-width: 150px; aspect-ratio: 4 / 3; box-shadow: 0 0 0 4px var(--bg); }
 .preview { aspect-ratio: 4 / 3; }
 
 .people { flex: 1 1 520px; list-style: none; margin: 0; padding: 0; }
