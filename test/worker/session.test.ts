@@ -9,7 +9,7 @@ let session: DurableObjectStub<Session>
 beforeEach(async () => {
   sessionId = `s_${crypto.randomUUID()}`
   session = env.SESSIONS.getByName(sessionId)
-  await session.create(sessionId)
+  await session.create(sessionId, 'Title', 'host')
 })
 
 /** Unwraps an answer that should be fine. */
@@ -20,7 +20,11 @@ async function ok<P>(answer: P) {
 }
 const refused = (status: number) => ({ ok: false, status })
 
-const person = async (role: 'host' | 'guest' = 'host') => ok(session.addParticipant({ role, name: role }))
+const person = async (role: 'host' | 'guest' = 'host') => {
+  if (role === 'host') return ok(session.joinHost())
+  const { token } = await ok(session.invite(role))
+  return ok(session.joinGuest(token, 1))
+}
 const record = (over: Partial<TrackRecord>): TrackRecord => ({
   trackId: 'mic', sessionId, takeId: '', participantId: '', kind: 'mic', mimeType: 'audio/webm', startedAtMs: 5,
   lastSeq: -1, ended: null, settings: { a: 1 }, ...over,
@@ -35,7 +39,7 @@ const manifests = async () => {
 /** A host with cam and mic registered in a running take. */
 async function recording() {
   const host = await person()
-  const { takeId } = await ok(session.startTake())
+  const { takeId } = await ok(session.startTake([host.participantId]))
   const base = { takeId, participantId: host.participantId }
   const mic = record(base)
   const cam = record({ ...base, trackId: 'cam', kind: 'cam' })
@@ -90,7 +94,7 @@ test('who may do what', async () => {
   expect(await session.reportSeq(host, 'mic', 1e9)).toEqual(refused(400))
   expect(await session.completeTrack(host, done({ ...mic, takeId }, 1e9))).toEqual(refused(400))
   const never = env.SESSIONS.getByName('never')
-  expect(await never.startTake()).toEqual(refused(404))
+  expect(await never.startTake(['x'])).toEqual(refused(404))
   // Asking about a made-up session must not leave anything stored.
   expect(await runInDurableObject(never, (_, state) => state.storage.sql.exec('SELECT * FROM sqlite_master').toArray())).toEqual([])
 })
@@ -149,16 +153,16 @@ test('repeating register, complete or Finish changes nothing', async () => {
 })
 
 test('one take at a time, and Finish leaves a running one alone', async () => {
-  const { takeId } = await recording()
-  expect(await session.startTake()).toEqual(refused(409))
-  await ok(session.finish())
+  const { host, takeId } = await recording()
+  expect(await session.startTake([host.participantId])).toEqual({ ok: true, takeId })
+  expect(await session.finish()).toEqual(refused(409))
   expect(await manifests()).toEqual([])
   await ok(session.stopTake(takeId))
-  await ok(session.startTake())
+  expect((await ok(session.startTake([host.participantId]))).takeId).not.toBe(takeId)
 })
 
-test('a session with nobody in it cannot record', async () => {
-  expect(await session.startTake()).toEqual(refused(409))
+test('a take needs somebody in it', async () => {
+  expect(await session.startTake([])).toEqual(refused(409))
 })
 
 test('deleting removes every object and answers 410 from then on', async () => {
@@ -178,9 +182,9 @@ test('deleting removes every object and answers 410 from then on', async () => {
   expect(await session.recordChunk(host, 'mic', chunk(0))).toEqual(gone)
   expect(await session.completeTrack(host, mic)).toEqual(gone)
   expect(await session.reportSeq(host, 'mic', 0)).toEqual(gone)
-  expect(await session.startTake()).toEqual(gone)
+  expect(await session.startTake(['x'])).toEqual(gone)
   expect(await session.finish()).toEqual(gone)
-  expect(await session.addParticipant({ role: 'guest', name: 'x' })).toEqual(gone)
+  expect(await session.invite('x')).toEqual(gone)
 })
 
 test('records survive the object being evicted', async () => {
@@ -269,7 +273,7 @@ test('deleting again, or waiting, finishes a deletion that failed', async () => 
   for (const finishIt of [() => session.remove(), () => runDurableObjectAlarm(session)]) {
     sessionId = `s_${crypto.randomUUID()}`
     session = env.SESSIONS.getByName(sessionId)
-    await session.create(sessionId)
+    await session.create(sessionId, 'Title', 'host')
     await partial()
     await env.BUCKET.put(`rec/${sessionId}/t/p/tr/0`, 'x')
     await breakBucket(() => ({ delete: down }))

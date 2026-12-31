@@ -6,7 +6,12 @@
   // Serves the page built by `npm run build`.
   "assets": { "directory": "dist" },
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "double-ender-recordings" }],
-  "durable_objects": { "bindings": [{ "name": "SESSIONS", "class_name": "Session" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session"] }],
+  "durable_objects": { 
+    "bindings": [
+      { "name": "SESSIONS", "class_name": "Session" },
+      { "name": "LIBRARY", "class_name": "Library" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session", "Library"] }],
   "observability": { "enabled": true }
 }

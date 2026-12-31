@@ -1,7 +1,11 @@
 import type { Env } from './env.ts'
-import { accept, bearer, check, HttpError, ID, isToken, readRecord } from './http.ts'
+import { accept, bearer, check, HttpError, ID, isToken, readJson, readRecord, readText } from './http.ts'
 
+export { Library } from './library.ts'
 export { Session } from './session.ts'
+
+const MAX_GUESTS = 10
+const TOKEN = /^([A-Za-z0-9_-]{1,64})\.([0-9a-f]{32})$/
 
 const MAX_CHUNK = 20 * 1024 * 1024
 const SEQ = /^\d{1,8}$/
@@ -49,40 +53,97 @@ async function putChunk(request: Request, env: Env, sessionId: string, trackId: 
   return Response.json({})
 }
 
+async function createSession(request: Request, env: Env): Promise<Response> {
+  const body = await readJson(request)
+  const title = readText(body.title, 200, 'title')
+  const hostName = readText(body.hostName, 80, 'hostName')
+  if (!Array.isArray(body.guests) || body.guests.length > MAX_GUESTS) throw new HttpError(400, 'Bad guests')
+  const names = body.guests.map((name) => readText(name, 80, 'guest name'))
+  const sessionId = `s_${crypto.randomUUID()}`
+  const session = env.SESSIONS.getByName(sessionId)
+  await session.create(sessionId, title, hostName)
+  await env.LIBRARY.getByName('all').add(sessionId)
+  const invites = []
+  for (const name of names) {
+    const { participantId, token } = accept(await session.invite(name))
+    invites.push({ participantId, name, token: `${sessionId}.${token}` })
+  }
+  return Response.json({ sessionId, invites })
+}
+
+async function listSessions(env: Env): Promise<Response> {
+  const ids = await env.LIBRARY.getByName('all').list()
+  const answers = await Promise.all(ids.map((id) => env.SESSIONS.getByName(id).summary()))
+  return Response.json(answers.flatMap((answer) => {
+    if (!answer.ok) return []
+    const { ok: _, ...summary } = answer
+    return [summary]
+  }))
+}
+
 async function hostRoute(request: Request, env: Env, path: string[]): Promise<Response> {
   if (!(await isToken(bearer(request), env.HOST_TOKEN))) throw new HttpError(401, 'Bad token')
-  const [sessions, id, action, takeId, stop, ...rest] = path
+  const [sessions, id, action, person, ...rest] = path
   if (sessions !== 'sessions' || rest.length > 0) throw new HttpError(404, 'Not found')
   if (id === undefined) {
-    if (request.method !== 'POST') throw new HttpError(404, 'Not found')
-    const sessionId = `s_${crypto.randomUUID()}`
-    const session = env.SESSIONS.getByName(sessionId)
-    await session.create(sessionId)
-    const { participantId, secret } = accept(await session.addParticipant({ role: 'host', name: 'Host' }))
-    return Response.json({ sessionId, participantId, secret })
+    if (request.method === 'POST') return createSession(request, env)
+    if (request.method === 'GET') return listSessions(env)
+    throw new HttpError(404, 'Not found')
   }
 
-  const session = env.SESSIONS.getByName(check(id, ID, 'session'))
-  const parts = [action, takeId && ':id', stop].filter(Boolean).join('/')
+  const sessionId = check(id, ID, 'session')
+  const session = env.SESSIONS.getByName(sessionId)
+  const parts = [action, person && ':id'].filter(Boolean).join('/')
   switch (`${request.method} ${parts}`.trim()) {
     case 'DELETE':
       accept(await session.remove())
+      await env.LIBRARY.getByName('all').remove(sessionId)
       return Response.json({})
+    case 'POST join': {
+      const { participantId, secret } = accept(await session.joinHost())
+      return Response.json({ participantId, secret })
+    }
     case 'POST finish':
       accept(await session.finish())
       return Response.json({})
-    case 'POST takes':
-      return Response.json({ takeId: accept(await session.startTake()).takeId })
-    case 'POST takes/:id/stop':
-      accept(await session.stopTake(check(takeId, ID, 'take')))
+    case 'POST invites': {
+      const { participantId, token } = accept(await session.invite(readText((await readJson(request)).name, 80, 'name')))
+      return Response.json({ participantId, token: `${sessionId}.${token}` })
+    }
+    case 'POST invites/:id':
+      return Response.json({ token: `${sessionId}.${accept(await session.renewInvite(check(person, ID, 'person'))).token}` })
+    case 'DELETE invites/:id':
+      accept(await session.revokeInvite(check(person, ID, 'person')))
       return Response.json({})
     default:
       throw new HttpError(404, 'Not found')
   }
 }
 
+/** What a guest's link opens before their browser has its own secret. */
+async function guestRoute(request: Request, env: Env, path: string[]): Promise<Response> {
+  const [link, action, ...rest] = path
+  const [, sessionId, token] = TOKEN.exec(link ?? '') ?? []
+  if (!sessionId || !token || rest.length > 0) throw new HttpError(404, 'Not found')
+  const session = env.SESSIONS.getByName(sessionId)
+  if (request.method === 'GET' && action === undefined) {
+    const { hostName, guestName, ended } = accept(await session.lookUp(token))
+    return Response.json({ sessionId, hostName, guestName, ended })
+  }
+  if (request.method === 'POST' && action === 'join') {
+    const { consentTextVersion } = await readJson(request)
+    const { participantId, secret } = accept(await session.joinGuest(token, consentTextVersion as number))
+    return Response.json({ sessionId, participantId, secret })
+  }
+  throw new HttpError(404, 'Not found')
+}
+
 async function browserRoute(request: Request, env: Env, path: string[]): Promise<Response> {
   const [s, id, tracks, track, action, seq, ...rest] = path
+  if (s === 's' && tracks === 'ws' && track === undefined) {
+    if (request.headers.get('Upgrade') !== 'websocket') throw new HttpError(426, 'Expected a WebSocket')
+    return env.SESSIONS.getByName(check(id, ID, 'session')).fetch(request)
+  }
   if (s !== 's' || tracks !== 'tracks' || rest.length > 0) throw new HttpError(404, 'Not found')
   const sessionId = check(id, ID, 'session')
   const session = env.SESSIONS.getByName(sessionId)
@@ -108,6 +169,7 @@ export default {
     try {
       const [, area, ...path] = new URL(request.url).pathname.split('/')
       if (area === 'host' && path[0] === 'api') return await hostRoute(request, env, path.slice(1))
+      if (area === 'guest' && path[0] === 'api') return await guestRoute(request, env, path.slice(1))
       if (area === 'api') return await browserRoute(request, env, path)
       throw new HttpError(404, 'Not found')
     } catch (error) {

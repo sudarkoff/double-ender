@@ -49,6 +49,9 @@ export type TakeStatus = 'waiting' | 'complete' | 'partial'
 export const trackPrefix = (sessionId: string, takeId: string, participantId: string, trackId: string) =>
   `rec/${sessionId}/${takeId}/${participantId}/${trackId}/`
 
+/** False for a track whose browser died before its first chunk. */
+export const hasContent = (t: StoredTrack) => t.ended === null || t.chunks.length > 0 || t.lastSeq >= 0 || t.reportedSeq >= 0
+
 export function manifestKey(take: Take): string {
   const day = new Date(take.recordPressedAtMs).toISOString().slice(0, 10)
   return `ready/${day}_${take.sessionId}_${take.takeId}.json`
@@ -71,9 +74,6 @@ const keptGoing = (tracks: StoredTrack[]) =>
           later.participantId === t.participantId && later.kind === t.kind && (later.startedAtMs ?? 0) > (t.startedAtMs ?? 0),
       ),
   )
-
-/** False for a track whose browser died before its first chunk. */
-const hasContent = (t: StoredTrack) => t.ended === null || t.chunks.length > 0 || t.lastSeq >= 0 || t.reportedSeq >= 0
 
 export function takeStatus(take: Take): TakeStatus {
   const tracks = take.tracks.filter(hasContent)

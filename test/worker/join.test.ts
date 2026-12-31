@@ -1,0 +1,100 @@
+import { runInDurableObject } from 'cloudflare:test'
+import { exports } from 'cloudflare:workers'
+import { expect, test } from 'vitest'
+import type { Summary } from '../../src/shared/protocol.ts'
+import { call, guestJoin, host, json, type Member, newSession, status } from './client.ts'
+
+const lookUp = (token: string) => exports.default.fetch(new Request(`https://x.test/guest/api/${token}`))
+
+test('a link names both people, and joining records the consent', async () => {
+  const { session, sessionId, token, guest } = await newSession()
+  expect(await json(lookUp(token))).toEqual({ sessionId, hostName: 'George', guestName: 'Sam', ended: false })
+  const rows = await runInDurableObject(session, (_, s) =>
+    s.storage.sql.exec('SELECT consent_at_ms, consent_text_version FROM participants WHERE id = ?', guest.participantId).toArray())
+  expect(rows).toEqual([{ consent_at_ms: expect.any(Number), consent_text_version: 1 }])
+  expect(Math.abs(Date.now() - Number(rows[0]!.consent_at_ms))).toBeLessThan(5000)
+})
+
+test('joining without agreeing to the current text is refused', async () => {
+  const { token } = await newSession()
+  for (const version of [0, 2, '1', null]) expect([version, await status(guestJoin(token, version))]).toEqual([version, 400])
+})
+
+test('a second join gives another secret for the same person, and both work', async () => {
+  const { token, guest } = await newSession()
+  const again = await json<Member>(guestJoin(token))
+  expect(again.participantId).toBe(guest.participantId)
+  expect(again.secret).not.toBe(guest.secret)
+  for (const { sessionId, secret } of [guest, again]) {
+    const answer = call(`/api/s/${sessionId}/tracks/none/chunks/0`, secret, {
+      method: 'PUT', body: 'a',
+      headers: { 'Content-Length': '1', 'X-Sha256': 'a'.repeat(64), 'X-Start-Ms': '1', 'X-End-Ms': '2' },
+    })
+    expect(await status(answer)).toBe(404)
+  }
+})
+
+test('made-up, renewed and revoked links do not work', async () => {
+  const { sessionId, token, guest } = await newSession()
+  const both = async (t: string) => [await status(lookUp(t)), await status(guestJoin(t))]
+  for (const bad of [`${sessionId}.${'0'.repeat(32)}`, `s_none.${token.split('.')[1]}`, sessionId])
+    expect([bad, ...(await both(bad))]).toEqual([bad, 404, 404])
+  const invite = `/${sessionId}/invites/${guest.participantId}`
+  const renewed = await json<{ token: string }>(host(invite))
+  expect(await both(token)).toEqual([404, 404])
+  expect(await both(renewed.token)).toEqual([200, 200])
+  expect(await status(host(invite, 'DELETE'))).toBe(200)
+  expect(await both(renewed.token)).toEqual([404, 404])
+  expect(await status(host(`/${sessionId}/invites/p_none`))).toBe(404)
+})
+
+test('neither links nor secrets are stored', async () => {
+  const { session, token, host: george, guest } = await newSession()
+  const dump = await runInDurableObject(session, (_, s) =>
+    ['participants', 'secrets', 'session'].flatMap((t) => s.storage.sql.exec(`SELECT * FROM ${t}`).toArray()))
+  for (const text of [token.split('.')[1], george.secret, guest.secret]) expect(JSON.stringify(dump)).not.toContain(text)
+})
+
+test('names and titles are checked', async () => {
+  const good = { title: 't', hostName: 'George', guests: ['Sam'] }
+  const bad = [
+    { title: ' ' }, { title: 'x'.repeat(201) }, { hostName: '' }, { hostName: 5 }, { guests: 'Sam' }, { guests: ['x'.repeat(81)] },
+    { guests: ['a\nb'] }, { guests: Array(11).fill('Sam') },
+  ]
+  for (const over of bad) expect([over, await status(host('', 'POST', { ...good, ...over }))]).toEqual([over, 400])
+  expect(await status(host('', 'POST', { ...good, guests: ['  Zoë O’Neil '] }))).toBe(200)
+  const { sessionId } = await newSession()
+  expect(await status(host(`/${sessionId}/invites`, 'POST', { name: 'Tom' }))).toBe(200)
+  expect(await status(host(`/${sessionId}/invites`, 'POST', { name: '' }))).toBe(400)
+})
+
+test('the list is newest first and drops deleted sessions', async () => {
+  const [a, b, c] = [await newSession(), await newSession(), await newSession()]
+  expect(await status(host(`/${b.sessionId}`, 'DELETE'))).toBe(200)
+  const list = await json<Summary[]>(host('', 'GET'))
+  const mine = list.filter((s) => [a, b, c].some((x) => x.sessionId === s.sessionId))
+  expect(mine.map((s) => s.sessionId)).toEqual([c.sessionId, a.sessionId])
+  expect(mine[0]).toEqual({
+    sessionId: c.sessionId, title: 'Sam, on running a team', createdAtMs: expect.any(Number), ended: false, takes: [], chunks: 0, stored: 0,
+  })
+})
+
+test('a deleted session takes no one in', async () => {
+  const { sessionId, token } = await newSession()
+  await status(host(`/${sessionId}`, 'DELETE'))
+  expect([await status(lookUp(token)), await status(guestJoin(token))]).toEqual([410, 410])
+  expect(await status(host(`/${sessionId}/join`))).toBe(410)
+  expect(await status(host(`/${sessionId}/invites`, 'POST', { name: 'Tom' }))).toBe(410)
+})
+
+test('links and browser secrets open no host route', async () => {
+  const { sessionId, token, host: george, guest } = await newSession()
+  const routes: [string, string][] = [
+    ['GET', ''], ['POST', ''], ['POST', `/${sessionId}/join`], ['POST', `/${sessionId}/invites`],
+    ['POST', `/${sessionId}/invites/${guest.participantId}`], ['DELETE', `/${sessionId}/invites/${guest.participantId}`],
+    ['POST', `/${sessionId}/finish`], ['DELETE', `/${sessionId}`],
+  ]
+  for (const wrong of [token, george.secret, guest.secret, ''])
+    for (const [method, path] of routes)
+      expect([method, path, await status(call(`/host/api/sessions${path}`, wrong, { method }))]).toEqual([method, path, 401])
+})

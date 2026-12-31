@@ -1,7 +1,7 @@
 import type { TrackRecord } from '../recorder/types.ts'
 import type { Refusal } from './session.ts'
 
-const MAX_RECORD = 64 * 1024
+const MAX_JSON = 64 * 1024
 export const ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class HttpError extends Error {
@@ -45,15 +45,27 @@ export function accept<A extends { ok: true } | Refusal>(answer: A): Extract<A, 
   return answer as Extract<A, { ok: true }>
 }
 
-export async function readRecord(request: Request, sessionId: string, trackId?: string): Promise<TrackRecord> {
+export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  // Checked before reading, so that a stranger can't fill the memory.
+  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_JSON) throw new HttpError(413, 'Too large')
   const text = await request.text()
-  if (text.length > MAX_RECORD) throw new HttpError(413, 'Record is too large')
-  let r: Record<string, unknown>
+  if (text.length > MAX_JSON) throw new HttpError(413, 'Too large')
   try {
-    r = Object(JSON.parse(text))
+    return Object(JSON.parse(text))
   } catch {
     throw new HttpError(400, 'Bad JSON')
   }
+}
+
+/** A name or title. Control characters are refused, because people and agents read these in a terminal too. */
+export function readText(value: unknown, max: number, name: string): string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text || text.length > max || /\p{Cc}/u.test(text)) throw new HttpError(400, `Bad ${name}`)
+  return text
+}
+
+export async function readRecord(request: Request, sessionId: string, trackId?: string): Promise<TrackRecord> {
+  const r = await readJson(request)
   const record: TrackRecord = {
     trackId: check(r.trackId, ID, 'trackId'),
     sessionId: check(r.sessionId, ID, 'sessionId'),

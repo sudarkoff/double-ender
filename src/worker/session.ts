@@ -1,7 +1,9 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { TrackRecord } from '../recorder/types.ts'
+import { CLOSED, type Command, CONSENT, type Person, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
 import type { Env } from './env.ts'
-import { buildManifest, manifestKey, type Participant, type StoredChunk, type StoredTrack, type Take, takeStatus, trackPrefix } from './manifest.ts'
+import { readMessage } from './message.ts'
+import { buildManifest, hasContent, manifestKey, missingSeqs, type Participant, type StoredChunk, type StoredTrack, type Take, takeStatus, trackPrefix } from './manifest.ts'
 
 /** Proves who is asking: the secret their browser got on joining. */
 export interface Caller {
@@ -16,21 +18,29 @@ const SECOND_SWEEP_MS = 10 * 60_000
 /** About 110 hours of recording. It bounds the work a wrong number can cause. */
 const MAX_SEQ = 100_000
 
+const CHUNK_SECONDS = 4
+
 const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS session (id TEXT PRIMARY KEY, created_at_ms INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS session (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS participants (
-    id TEXT PRIMARY KEY, role TEXT NOT NULL, name TEXT NOT NULL, secret_hash TEXT NOT NULL UNIQUE,
+    id TEXT PRIMARY KEY, role TEXT NOT NULL, name TEXT NOT NULL, invite_hash TEXT UNIQUE,
     consent_at_ms INTEGER, consent_text_version INTEGER, headphones INTEGER NOT NULL DEFAULT 1
   );
+  -- One for each browser the person has joined with, so that an older one can still upload.
+  CREATE TABLE IF NOT EXISTS secrets (hash TEXT PRIMARY KEY, participant_id TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS takes (
     id TEXT PRIMARY KEY, record_pressed_at_ms INTEGER NOT NULL, stopped_at_ms INTEGER, finished INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL DEFAULT 0, written TEXT, changes INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0
+    revision INTEGER NOT NULL DEFAULT 0, written TEXT, changes INTEGER NOT NULL DEFAULT 0, handled INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'waiting', missing_seconds INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS take_people (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));
   CREATE TABLE IF NOT EXISTS tracks (
     id TEXT PRIMARY KEY, take_id TEXT NOT NULL, participant_id TEXT NOT NULL, kind TEXT NOT NULL, mime_type TEXT NOT NULL,
     started_at_ms REAL, reported_seq INTEGER NOT NULL DEFAULT -1, last_seq INTEGER NOT NULL DEFAULT -1, ended TEXT,
-    settings TEXT NOT NULL
+    settings TEXT NOT NULL, stored INTEGER NOT NULL DEFAULT 0, stored_to_ms REAL
   );
   CREATE TABLE IF NOT EXISTS chunks (
     track_id TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
@@ -48,6 +58,8 @@ type TakeRow = {
   /** Counts what happened to the take. The manifest is up to date when "handled" has caught up. */
   changes: number
   handled: number
+  status: TakeSummary['status']
+  missing_seconds: number
 }
 type TrackRow = {
   id: string
@@ -60,6 +72,21 @@ type TrackRow = {
   last_seq: number
   ended: StoredTrack['ended']
   settings: string
+  /** How many chunks have arrived. Counting them each time would read too many rows. */
+  stored: number
+  stored_to_ms: number | null
+}
+type PersonRow = { id: string; role: Person['role']; name: string; headphones: number; joined: number }
+type SessionRow = { id: string; title: string; created_at_ms: number; ended: number; deleted: number }
+
+/** What a socket remembers while the object sleeps. */
+interface Attachment {
+  participantId: string
+  role: Person['role']
+  ready: boolean
+  trouble: Trouble | null
+  /** It is closing, so its person counts as away. */
+  gone: boolean
 }
 
 const refuse = (status: Refusal['status']): Refusal => ({ ok: false, status })
@@ -71,37 +98,94 @@ const random = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const sha256 = async (text: string) =>
   hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))))
 
+const attachment = (socket: WebSocket) => socket.deserializeAttachment() as Attachment
+const attach = (socket: WebSocket, value: Attachment) => socket.serializeAttachment(value)
+function send(socket: WebSocket, message: ToBrowser): void {
+  try {
+    socket.send(JSON.stringify(message))
+  } catch {
+    // It is closing. Its browser gets the full state when it connects again.
+  }
+}
+
 /** One recording session: its people, takes, tracks and chunks. */
 export class Session extends DurableObject<Env> {
   readonly #sql = this.ctx.storage.sql
   /** Manifest writes and deletion run one after another. */
   #queue: Promise<void> = Promise.resolve()
 
-  async create(sessionId: string): Promise<void> {
+  async create(sessionId: string, title: string, hostName: string): Promise<void> {
     this.#sql.exec(SCHEMA)
-    this.#sql.exec('INSERT OR IGNORE INTO session (id, created_at_ms) VALUES (?, ?)', sessionId, Date.now())
+    this.#sql.exec('INSERT OR IGNORE INTO session (id, title, created_at_ms) VALUES (?, ?, ?)', sessionId, title, Date.now())
+    this.#sql.exec("INSERT INTO participants (id, role, name) SELECT ?, 'host', ? WHERE NOT EXISTS (SELECT 1 FROM participants)", `p_${random()}`, hostName)
   }
 
-  async addParticipant(p: { role: 'host' | 'guest'; name: string }): Promise<Answer<{ participantId: string; secret: string }>> {
-    const secret = random()
-    const secretHash = await sha256(secret)
+  /** Lets one more of the host's browsers in. */
+  async joinHost(): Promise<Answer<{ participantId: string; secret: string }>> {
+    const session = this.#session()
+    if (!session.ok) return session
+    return this.#newSecret(this.#sql.exec<{ id: string }>("SELECT id FROM participants WHERE role = 'host'").one().id)
+  }
+
+  /** Adds a guest and makes their link. */
+  async invite(name: string): Promise<Answer<{ participantId: string; token: string }>> {
+    const token = random()
+    const hash = await sha256(token)
     const session = this.#session()
     if (!session.ok) return session
     const participantId = `p_${random()}`
-    this.#sql.exec('INSERT INTO participants (id, role, name, secret_hash) VALUES (?, ?, ?, ?)', participantId, p.role, p.name, secretHash)
-    return { ok: true, participantId, secret }
+    this.#sql.exec("INSERT INTO participants (id, role, name, invite_hash) VALUES (?, 'guest', ?, ?)", participantId, name, hash)
+    this.#broadcast()
+    return { ok: true, participantId, token }
   }
 
-  /** Everyone added so far is in the take. */
-  async startTake(): Promise<Answer<{ takeId: string }>> {
+  /** Makes a new link for a guest. The old one stops working. */
+  async renewInvite(participantId: string): Promise<Answer<{ token: string }>> {
+    const token = random()
+    const changed = this.#setInvite(participantId, await sha256(token))
+    return changed.ok ? { ok: true, token } : changed
+  }
+
+  /** The guest's browser can go on uploading, but nobody new gets in. */
+  async revokeInvite(participantId: string): Promise<Answer> {
+    return this.#setInvite(participantId, null)
+  }
+
+  /** Who a link is for. */
+  async lookUp(token: string): Promise<Answer<{ hostName: string; guestName: string; ended: boolean }>> {
+    const guest = await this.#guest(token)
+    if (!guest.ok) return guest
+    const { name } = this.#sql.exec<{ name: string }>("SELECT name FROM participants WHERE role = 'host'").one()
+    return { ok: true, hostName: name, guestName: guest.name, ended: this.#sessionRow().ended === 1 }
+  }
+
+  /** The guest agreed to be recorded. */
+  async joinGuest(token: string, consentTextVersion: number): Promise<Answer<{ participantId: string; secret: string }>> {
+    if (consentTextVersion !== CONSENT.version) return refuse(400)
+    const guest = await this.#guest(token)
+    if (!guest.ok) return guest
+    if (this.#sessionRow().ended) return refuse(409)
+    // The first time they agreed is the one that counts.
+    this.#sql.exec(
+      'UPDATE participants SET consent_at_ms = ?, consent_text_version = ? WHERE id = ? AND consent_at_ms IS NULL',
+      Date.now(), consentTextVersion, guest.participantId,
+    )
+    const answer = await this.#newSecret(guest.participantId)
+    this.#broadcast()
+    return answer
+  }
+
+  /** Starts a take with these people in it. If one is running, that is the answer. */
+  async startTake(people: string[]): Promise<Answer<{ takeId: string }>> {
     const session = this.#session()
     if (!session.ok) return session
-    const running = this.#sql.exec('SELECT id FROM takes WHERE stopped_at_ms IS NULL').toArray()
-    const people = this.#sql.exec('SELECT id FROM participants').toArray()
-    if (running.length > 0 || people.length === 0) return refuse(409)
+    const running = this.#runningTake()
+    if (running) return { ok: true, takeId: running.id }
+    if (people.length === 0) return refuse(409)
     const takeId = `t_${random()}`
     this.#sql.exec('INSERT INTO takes (id, record_pressed_at_ms) VALUES (?, ?)', takeId, Date.now())
-    this.#sql.exec('INSERT INTO take_people SELECT ?, id FROM participants', takeId)
+    for (const id of people) this.#sql.exec('INSERT INTO take_people VALUES (?, ?)', takeId, id)
+    this.#broadcast()
     return { ok: true, takeId }
   }
 
@@ -111,6 +195,7 @@ export class Session extends DurableObject<Env> {
     if (!this.#takeRow(takeId)) return refuse(404)
     this.#sql.exec('UPDATE takes SET stopped_at_ms = ? WHERE id = ? AND stopped_at_ms IS NULL', Date.now(), takeId)
     this.#changed(takeId)
+    this.#broadcast()
     await this.#updateManifest(takeId)
     return OK
   }
@@ -119,6 +204,7 @@ export class Session extends DurableObject<Env> {
   async finish(): Promise<Answer> {
     const session = this.#session()
     if (!session.ok) return session
+    if (this.#runningTake()) return refuse(409)
     const query = 'SELECT id FROM takes WHERE stopped_at_ms IS NOT NULL AND (finished = 0 OR handled < changes)'
     const takes = this.#sql.exec<{ id: string }>(query).toArray()
     for (const { id } of takes) {
@@ -154,7 +240,7 @@ export class Session extends DurableObject<Env> {
     const track = await this.#ownTrack(caller, trackId)
     if (!track.ok) return track
     if (!isSeq(seq)) return refuse(400)
-    this.#sql.exec('UPDATE tracks SET reported_seq = max(reported_seq, ?) WHERE id = ?', seq, trackId)
+    this.#report(trackId, seq)
     return OK
   }
 
@@ -178,6 +264,8 @@ export class Session extends DurableObject<Env> {
     const stored = this.#storedHash(trackId, c.seq)
     if (stored !== undefined) return stored === c.sha256 ? OK : refuse(409)
     this.#sql.exec('INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?)', trackId, c.seq, c.bytes, c.sha256, c.startMs, c.endMs)
+    this.#sql.exec('UPDATE tracks SET stored = stored + 1, stored_to_ms = max(coalesce(stored_to_ms, 0), ?) WHERE id = ?', c.endMs, trackId)
+    this.#broadcast('host')
     await this.#changedLate(track.row.take_id)
     return OK
   }
@@ -189,6 +277,7 @@ export class Session extends DurableObject<Env> {
     if (!isSeq(t.lastSeq, -1) || t.ended === null) return refuse(400)
     this.#sql.exec('UPDATE tracks SET ended = ?, last_seq = max(last_seq, ?) WHERE id = ?', t.ended, t.lastSeq, t.trackId)
     this.#changed(track.row.take_id)
+    this.#broadcast('host')
     await this.#updateManifest(track.row.take_id)
     return OK
   }
@@ -198,6 +287,7 @@ export class Session extends DurableObject<Env> {
     const session = this.#session()
     if (!session.ok && session.status !== 410) return session
     this.#sql.exec('UPDATE session SET deleted = 1')
+    for (const socket of this.#sockets()) this.#dismiss(socket, CLOSED.deleted)
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.
     await this.ctx.storage.setAlarm(Date.now() + SECOND_SWEEP_MS)
     await this.#enqueue(() => this.#sweep())
@@ -222,6 +312,187 @@ export class Session extends DurableObject<Env> {
     }
   }
 
+  async summary(): Promise<Answer<Summary>> {
+    const session = this.#session()
+    if (!session.ok) return session
+    const { sessionId, title, ended, takes, people } = this.#state('')
+    const sum = (count: (p: Person) => number) => people.reduce((total, p) => total + count(p), 0)
+    const createdAtMs = this.#sessionRow().created_at_ms
+    return { ok: true, sessionId, title, ended, takes, createdAtMs, chunks: sum((p) => p.chunks), stored: sum((p) => p.stored) }
+  }
+
+  /** Opens a browser's socket. */
+  override async fetch(request: Request): Promise<Response> {
+    const secret = request.headers.get('Sec-WebSocket-Protocol')?.split(',')[1]?.trim() ?? ''
+    const who = await this.#authorize({ secret })
+    const { 0: client, 1: server } = new WebSocketPair()
+    const headers = { 'Sec-WebSocket-Protocol': PROTOCOL }
+    if (!who.ok) {
+      // A browser can't see why an upgrade fails, but it can see a close code.
+      server.accept()
+      server.close(who.status === 410 ? CLOSED.deleted : CLOSED.refused)
+      return new Response(null, { status: 101, webSocket: client, headers })
+    }
+    const { participantId } = who
+    for (const old of this.#sockets()) if (attachment(old).participantId === participantId) this.#dismiss(old, CLOSED.takenOver)
+    this.ctx.acceptWebSocket(server)
+    const { role } = this.#sql.exec<{ role: Person['role'] }>('SELECT role FROM participants WHERE id = ?', participantId).one()
+    attach(server, { participantId, role, ready: false, trouble: null, gone: false })
+    this.#broadcast()
+    return new Response(null, { status: 101, webSocket: client, headers })
+  }
+
+  override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const me = attachment(socket)
+    const message = readMessage(data)
+    if (!message || me.gone || !this.#session().ok) return
+    switch (message.type) {
+      case 'ping':
+        return send(socket, { type: 'pong', sentAt: message.sentAt, serverMs: Date.now() })
+      case 'ready':
+        this.#sql.exec('UPDATE participants SET headphones = ? WHERE id = ?', message.headphones ? 1 : 0, me.participantId)
+        attach(socket, { ...me, ready: message.ready })
+        return this.#broadcast()
+      case 'trouble':
+        attach(socket, { ...me, trouble: message.trouble })
+        return this.#broadcast('host')
+      case 'seq':
+        if (this.#trackRow(message.trackId)?.participant_id === me.participantId && isSeq(message.seq)) this.#report(message.trackId, message.seq)
+        return
+      default:
+        if (me.role !== 'host' || !(await this.#command(message.type, me.ready))) send(socket, { type: 'refused', what: message.type })
+    }
+  }
+
+  override async webSocketClose(socket: WebSocket): Promise<void> {
+    if (attachment(socket).gone) return
+    attach(socket, { ...attachment(socket), gone: true })
+    if (this.#session().ok) this.#broadcast()
+  }
+
+  override async webSocketError(socket: WebSocket): Promise<void> {
+    await this.webSocketClose(socket)
+  }
+
+  /** Does what the host asked, or answers false. */
+  async #command(command: Command, hostIsReady: boolean): Promise<boolean> {
+    switch (command) {
+      case 'start': {
+        if (!hostIsReady || this.#sessionRow().ended) return false
+        const people = this.#sockets().map(attachment).filter((a) => a.ready).map((a) => a.participantId)
+        return (await this.startTake(people)).ok
+      }
+      case 'stop':
+      case 'end': {
+        if (command === 'end') this.#sql.exec('UPDATE session SET ended = 1')
+        const running = this.#runningTake()
+        if (running) await this.stopTake(running.id)
+        else this.#broadcast()
+        return true
+      }
+      case 'reopen':
+        this.#sql.exec('UPDATE session SET ended = 0')
+        this.#broadcast()
+        return true
+    }
+  }
+
+  #sockets(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((socket) => !attachment(socket).gone)
+  }
+
+  #dismiss(socket: WebSocket, code: number): void {
+    attach(socket, { ...attachment(socket), gone: true })
+    socket.close(code)
+  }
+
+  #broadcast(to: 'everyone' | 'host' = 'everyone'): void {
+    const sockets = this.#sockets().filter((socket) => to === 'everyone' || attachment(socket).role === 'host')
+    if (sockets.length === 0) return
+    const state = this.#state('')
+    for (const socket of sockets) send(socket, { type: 'state', state: { ...state, you: attachment(socket).participantId } })
+  }
+
+  #state(you: string): SessionState {
+    const session = this.#sessionRow()
+    const takes = this.#sql.exec<TakeRow>('SELECT * FROM takes ORDER BY rowid').toArray()
+    const tracks = this.#sql.exec<TrackRow>('SELECT * FROM tracks').toArray()
+    const running = takes.find((t) => t.stopped_at_ms === null)
+    const inTake = new Set(this.#sql.exec<{ k: string }>("SELECT take_id || '/' || participant_id AS k FROM take_people").toArray().map((r) => r.k))
+    const sockets = new Map(this.#sockets().map((s) => [attachment(s).participantId, attachment(s)]))
+    const people = this.#sql
+      .exec<PersonRow>("SELECT id, role, name, headphones, (role = 'host' OR consent_at_ms IS NOT NULL) AS joined FROM participants ORDER BY rowid")
+      .toArray()
+      .map((p): Person => {
+        const mine = tracks.filter((t) => t.participant_id === p.id)
+        const cams = mine.filter((t) => t.kind === 'cam')
+        const expected = (t: TrackRow) => Math.max(t.reported_seq, t.last_seq, t.stored - 1) + 1
+        const isIn = (take: TakeRow) => {
+          const parts = mine.filter((t) => t.take_id === take.id && (t.ended === null || expected(t) > 0))
+          return (['cam', 'mic'] as const).every((kind) => parts.some((t) => t.kind === kind)) && parts.every((t) => t.ended !== null && t.stored === expected(t))
+        }
+        const arrived = (['cam', 'mic'] as const).map((kind) =>
+          Math.max(0, ...mine.filter((t) => t.take_id === running?.id && t.kind === kind).map((t) => t.stored_to_ms ?? 0)))
+        const socket = sockets.get(p.id)
+        return {
+          id: p.id,
+          role: p.role,
+          name: p.name,
+          joined: p.joined === 1,
+          connected: socket !== undefined,
+          ready: socket?.ready ?? false,
+          headphones: p.headphones === 1,
+          trouble: socket?.trouble ?? null,
+          chunks: cams.reduce((n, t) => n + expected(t), 0),
+          stored: cams.reduce((n, t) => n + t.stored, 0),
+          done: takes.filter((t) => t !== running && inTake.has(`${t.id}/${p.id}`)).every(isIn),
+          storedToMs: Math.min(...arrived) || null,
+        }
+      })
+    return {
+      sessionId: session.id,
+      title: session.title,
+      you,
+      ended: session.ended === 1,
+      take: running ? { id: running.id, startedAtMs: running.record_pressed_at_ms } : null,
+      takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds })),
+      people,
+    }
+  }
+
+  #sessionRow(): SessionRow {
+    return this.#sql.exec<SessionRow>('SELECT * FROM session').one()
+  }
+
+  #runningTake(): TakeRow | undefined {
+    return this.#sql.exec<TakeRow>('SELECT * FROM takes WHERE stopped_at_ms IS NULL').toArray()[0]
+  }
+
+  #report(trackId: string, seq: number): void {
+    this.#sql.exec('UPDATE tracks SET reported_seq = max(reported_seq, ?) WHERE id = ?', seq, trackId)
+  }
+
+  async #newSecret(participantId: string): Promise<{ ok: true; participantId: string; secret: string }> {
+    const secret = random()
+    this.#sql.exec('INSERT INTO secrets VALUES (?, ?)', await sha256(secret), participantId)
+    return { ok: true, participantId, secret }
+  }
+
+  #setInvite(participantId: string, hash: string | null): Answer {
+    const session = this.#session()
+    if (!session.ok) return session
+    const { rowsWritten } = this.#sql.exec("UPDATE participants SET invite_hash = ? WHERE id = ? AND role = 'guest'", hash, participantId)
+    return rowsWritten > 0 ? OK : refuse(404)
+  }
+
+  async #guest(token: string): Promise<Answer<{ participantId: string; name: string }>> {
+    const hash = await sha256(token)
+    const session = this.#session()
+    if (!session.ok) return session
+    const row = this.#sql.exec<{ id: string; name: string }>('SELECT id, name FROM participants WHERE invite_hash = ?', hash).toArray()[0]
+    return row ? { ok: true, participantId: row.id, name: row.name } : refuse(404)
+  }
+
   #session(): Answer<{ sessionId: string }> {
     // Only create() makes the tables, so asking about a made-up session stores nothing.
     if (this.#sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'session'").toArray().length === 0) return refuse(404)
@@ -234,7 +505,7 @@ export class Session extends DurableObject<Env> {
     const hash = await sha256(caller.secret)
     const session = this.#session()
     if (!session.ok) return session
-    const row = this.#sql.exec<{ id: string }>('SELECT id FROM participants WHERE secret_hash = ?', hash).toArray()[0]
+    const row = this.#sql.exec<{ id: string }>('SELECT participant_id AS id FROM secrets WHERE hash = ?', hash).toArray()[0]
     return row ? { ok: true, sessionId: session.sessionId, participantId: row.id } : refuse(401)
   }
 
@@ -311,8 +582,10 @@ export class Session extends DurableObject<Env> {
     await this.env.BUCKET.put(manifestKey(take), JSON.stringify(buildManifest(take, status, revision), null, 2), {
       httpMetadata: { contentType: 'application/json' },
     })
-    this.#sql.exec('UPDATE takes SET written = ? WHERE id = ?', content, takeId)
+    const missing = Math.max(0, ...take.tracks.filter(hasContent).map((t) => missingSeqs(t).length)) * CHUNK_SECONDS
+    this.#sql.exec('UPDATE takes SET written = ?, status = ?, missing_seconds = ? WHERE id = ?', content, status, missing, takeId)
     handled()
+    this.#broadcast('host')
   }
 
   #load(sessionId: string, row: TakeRow): Take {
