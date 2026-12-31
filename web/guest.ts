@@ -174,6 +174,7 @@ async function start(): Promise<void> {
 
   function waiting(): Screen {
     const notice = h('p', { className: 'notice', role: 'status' })
+    const line = h('p')
     const problem = notRecording(call)
     const tiles = h('div', { className: 'tiles' })
     const showTiles = keyed(tiles)
@@ -185,8 +186,9 @@ async function start(): Promise<void> {
         notice,
         problem.element,
         tiles,
-        h('p', {}, `Keep this tab open. ${hostName} starts the recording.`)),
+        line),
       update() {
+        setText(line, `Keep this tab open. ${hostName} starts the recording.`)
         problem.update()
         pictures(showTiles)
         setText(notice, troubles('You’re offline. We’re reconnecting.'))

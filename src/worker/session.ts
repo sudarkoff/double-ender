@@ -225,7 +225,7 @@ export class Session extends DurableObject<Env> {
     return OK
   }
 
-  /** Changes how someone shows up from now on. The takes they are already in keep the old name. */
+  /** Changes how someone shows up from now on. Every earlier take keeps the old name, even if they are only added to it later. */
   async rename(participantId: string, name: string): Promise<Answer> {
     const session = this.#session()
     if (!session.ok) return session
@@ -234,8 +234,8 @@ export class Session extends DurableObject<Env> {
     const isRecorded = this.#sql.exec('SELECT 1 FROM take_people WHERE take_id = ? AND participant_id = ?', running, participantId).toArray().length > 0
     if (isRecorded || this.#sessionRow().ended) return refuse(409)
     this.#sql.exec(
-      `INSERT OR IGNORE INTO take_names SELECT tp.take_id, p.id, p.name
-       FROM take_people tp JOIN participants p ON p.id = tp.participant_id WHERE p.id = ?`, participantId)
+      `INSERT OR IGNORE INTO take_names SELECT t.id, p.id, p.name FROM takes t JOIN participants p
+       WHERE p.id = ? AND t.stopped_at_ms IS NOT NULL`, participantId)
     this.#sql.exec('UPDATE participants SET name = ? WHERE id = ?', name, participantId)
     this.#broadcast()
     return OK

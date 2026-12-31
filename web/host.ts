@@ -213,7 +213,7 @@ async function openSession(sessionId: string): Promise<void> {
           render()
         }, console.error), h('span', {}, 'When you’re ready to record'))),
       update() {
-        show(guests().map((g) => g.id).join(), () => {
+        show(guests().map((g) => g.id + g.name).join(), () => {
           rows = guests().map((g) => linkRow(g.id, g.name))
           return rows.map((r) => r.element)
         })
@@ -248,7 +248,7 @@ async function openSession(sessionId: string): Promise<void> {
   function peopleList(canChange = false) {
     const element = h('ul', { className: 'people' })
     const show = keyed(element)
-    type Special = 'asking' | 'failed' | 'copied' | 'renaming'
+    type Special = 'asking' | 'failed' | 'copied' | 'renaming' | 'recorded'
     /** The person whose line asks something or says how it went. */
     let special: { id: string; is: Special } | undefined
     const say = (id: string, is?: Special) => {
@@ -261,19 +261,28 @@ async function openSession(sessionId: string): Promise<void> {
       const input = h('input', { value: p.name, maxLength: 80, required: true, label: `New name for ${p.name}` })
       const save = h('button', { className: 'quiet' }, 'Save')
       const cancel = h('button', { type: 'button', className: 'quiet' }, 'Cancel')
-      cancel.onclick = () => say(p.id)
+      /** Closes it, unless another one was opened in the meantime. */
+      const close = (is?: Special) => {
+        if (special?.id !== p.id || special.is !== 'renaming') return
+        say(p.id, is)
+        element.querySelector<HTMLButtonElement>(`[data-rename="${p.id}"]`)?.focus()
+      }
+      cancel.onclick = () => close()
       const form = h('form', { className: 'rename' }, input, save, cancel)
+      form.onkeydown = (event) => {
+        if (event.key === 'Escape') close()
+      }
       form.onsubmit = async (event) => {
         event.preventDefault()
         const name = input.value.trim()
-        if (!name || name === p.name) return say(p.id)
+        if (!name || name === p.name) return close()
         save.disabled = true
         try {
           await api(`/${sessionId}/people/${p.id}`, 'PUT', { name })
-          say(p.id)
+          close()
         } catch (error) {
           console.error(error)
-          say(p.id, 'failed')
+          close(error instanceof HttpError && error.status === 409 ? 'recorded' : 'failed')
         }
       }
       return h('li', {}, form)
@@ -283,7 +292,7 @@ async function openSession(sessionId: string): Promise<void> {
       const is = special?.id === p.id ? special.is : undefined
       const failed = () => say(p.id, 'failed')
       if (is === 'copied') return [h('button', { type: 'button', className: 'quiet', disabled: true }, 'Copied')]
-      const rename = h('button', { type: 'button', className: 'quiet', label: `Rename ${p.name}` }, 'Rename')
+      const rename = h('button', { type: 'button', className: 'quiet', label: `Rename ${p.name}`, data: { rename: p.id } }, 'Rename')
       rename.onclick = () => {
         say(p.id, 'renaming')
         element.querySelector('input')?.select()
@@ -322,9 +331,10 @@ async function openSession(sessionId: string): Promise<void> {
         const is = canChange && special?.id === p.id ? special.is : undefined
         if (is === 'asking' && p.link) line.what = `Remove ${p.name}? They leave the call and their link stops working. What they recorded stays.`
         if (is === 'failed') line.what = 'That didn’t work. Try again.'
+        if (is === 'recorded') line.what = 'Names can’t change while someone is being recorded.'
         return { p, is, ...line }
       })
-      // While someone types a name, their line only changes when the people do.
+      // While the host types a name, the list only changes when somebody is added, so that the typing isn't lost.
       const key = special?.is === 'renaming' ? `renaming ${special.id} ${state.people.map((p) => p.id)}` : JSON.stringify(lines.map(({ p, is, what, upload }) => [p.id, p.name, p.link, is, what, upload]))
       show(key, () => lines.map(({ p, is, what, upload }) =>
         is === 'renaming' ? renaming(p) : h('li', {}, h('span', { className: 'name' }, p.name), h('span', { className: 'what' }, what), h('span', {}, upload),

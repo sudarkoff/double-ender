@@ -70,7 +70,10 @@ test('a guest who was removed by mistake comes back at once, while the old tab s
 
   await button(host, 'Copy a new link').click()
   await expect(button(host, 'Remove Sam from the call')).toBeVisible()
-  const renewed = await host.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('link:'))!)!)
+  // The list can show the change a moment before the new link is saved.
+  const savedLink = () => host.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('link:')) ?? ''))
+  await expect.poll(savedLink).toBeTruthy()
+  const renewed = (await savedLink())!
   const again = await openPage(guestBrowser, renewed)
   await agree(again)
   await button(again, 'Join George').click()
@@ -325,6 +328,13 @@ test('people check their name before they join, and the host can rename anyone b
   await button(guest, 'Join George').click()
   await expect(guest.getByRole('alert')).toHaveText('Your name couldn’t be saved. Try again.')
   await guest.unroute('**/name')
+  // What the server says while they are being recorded.
+  await guest.route('**/name', (route) => route.fulfill({ status: 409 }))
+  await button(guest, 'Join George').click()
+  await expect(guest.getByRole('alert')).toContainText('you’re still Samuel. Press Join George to go on.')
+  await expect(field(guest)).toHaveValue('Samuel')
+  await guest.unroute('**/name')
+  await field(guest).fill('Samantha')
   await field(guest).press('Enter')
   await heading(guest, 'You’re in, not recording yet')
   await expect(line(host, 'Samantha')).toContainText('Ready')
@@ -346,7 +356,8 @@ test('people check their name before they join, and the host can rename anyone b
   await button(host, 'Save').click()
   await expect(host.locator('.tile .who', { hasText: 'George S' })).toBeVisible()
   await host.getByRole('button', { name: 'Rename Samantha' }).click()
-  await button(host, 'Cancel').click()
+  await host.getByLabel('New name for Samantha').press('Escape')
+  await expect(host.getByRole('button', { name: 'Rename Samantha' })).toBeFocused()
   await expect(line(host, 'Samantha')).toContainText('Ready')
   await button(host, 'End the call').click()
   await heading(guest, /All done/)

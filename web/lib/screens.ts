@@ -245,15 +245,20 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
     isJoining = true
     allow()
     try {
-      if (wanted !== known) await call.rename(wanted)
+      if (wanted !== known && !(await call.rename(wanted))) {
+        name.value = known
+        setText(notice, `Names can’t change while someone is being recorded, so you’re still ${known}. Press ${button} to go on.`)
+        return
+      }
       // They may have picked another camera in the meantime, which is still opening.
       if (!closed && !isOpening) call.join(devices)
     } catch (error) {
       console.error(error)
       setText(notice, 'Your name couldn’t be saved. Try again.')
+    } finally {
+      isJoining = false
+      allow()
     }
-    isJoining = false
-    allow()
   }
   name.onkeydown = (event) => {
     if (event.key === 'Enter' && !event.isComposing) join.click()

@@ -66,6 +66,24 @@ test('a take keeps the names it was recorded with', async () => {
   expect(await names(george)).toEqual(['George', 'Sammy', 'Tomas'])
 })
 
+test('someone whose recording is only registered after the take keeps the name they had then', async () => {
+  const { sessionId, session, host: george, guest } = await newSession()
+  const answer = await session.startTake([george.participantId])
+  if (!answer.ok) throw new Error('No take')
+  await session.stopTake(answer.takeId)
+  await json(own(guest, 'Samantha'))
+  const record = {
+    trackId: 'late', sessionId, takeId: answer.takeId, participantId: guest.participantId, kind: 'mic' as const, mimeType: 'audio/webm',
+    startedAtMs: 5, lastSeq: -1, ended: null, clock: null, settings: {},
+  }
+  expect(await session.registerTrack(guest, record)).toMatchObject({ ok: true })
+  await json(host(`/${sessionId}/finish`))
+  const { objects } = await env.BUCKET.list({ prefix: 'ready/' })
+  const key = objects.find((o) => o.key.includes(sessionId))!.key
+  const manifest = await (await env.BUCKET.get(key))!.json<ReturnType<typeof buildManifest>>()
+  expect(manifest.participants.map((p) => p.name)).toEqual(['George', 'Sam'])
+})
+
 test('a session from before names could change learns it, and forgets the old names when it is deleted', async () => {
   const { sessionId, session, host: george, guest } = await newSession()
   await runInDurableObject(session, (_, s) => void s.storage.sql.exec('DROP TABLE IF EXISTS take_names'))
