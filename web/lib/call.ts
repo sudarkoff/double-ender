@@ -238,6 +238,14 @@ export class Call {
     return media
   }
 
+  /** Changes how this person shows up. False when they are being recorded, or the call is over: then the name stays. */
+  async rename(name: string): Promise<boolean> {
+    const { sessionId, secret } = this.member!
+    const response = await fetch(`/api/s/${sessionId}/name`, { method: 'POST', headers: { Authorization: `Bearer ${secret}` }, body: JSON.stringify({ name }) })
+    if (!response.ok && response.status !== 409) throw new Error(`The name wasn't saved: ${response.status}`)
+    return response.ok
+  }
+
   join(devices: Devices): void {
     if (!this.member) return
     this.joined = true

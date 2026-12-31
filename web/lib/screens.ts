@@ -97,7 +97,7 @@ export function keyed(element: HTMLElement) {
 }
 
 export function peopleKey(people: Person[], live: LiveCall): string {
-  return people.map((p) => `${p.id}:${p.connected}:${live.others.get(p.id)?.video?.id}`).join()
+  return people.map((p) => `${p.id}:${p.name}:${p.connected}:${live.others.get(p.id)?.video?.id}`).join()
 }
 
 function fullScreenButton() {
@@ -176,11 +176,17 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
   const levelText = h('span', { className: 'hint' })
   const camera = h('select')
   const microphone = h('select')
+  let known = call.me?.name ?? ''
+  const name = h('input', { value: known, maxLength: 80 })
   let stopLevel = () => {}
   let closed = false
+  let isOpening = false
+  let isJoining = false
+  const allow = () => void (join.disabled = isOpening || isJoining)
 
   async function open(): Promise<void> {
-    join.disabled = true
+    isOpening = true
+    allow()
     stopLevel()
     let stream: MediaStream
     try {
@@ -209,7 +215,8 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
       select.replaceChildren(...all.filter((d) => d.kind === kind).map((d) => new Option(d.label, d.deviceId)))
       select.value = track?.getSettings().deviceId ?? ''
     }
-    join.disabled = false
+    isOpening = false
+    allow()
   }
   const failed = (error: unknown) => {
     if (closed || isAbort(error)) return
@@ -229,7 +236,33 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
     return h('label', { className: 'choice' }, input, text)
   }
   const join = h('button', { type: 'button', className: 'main', disabled: true }, button)
-  join.onclick = () => call.join(devices)
+  join.onclick = async () => {
+    const wanted = name.value.trim()
+    if (!wanted) {
+      setText(notice, 'Type your name first.')
+      return name.focus()
+    }
+    isJoining = true
+    allow()
+    try {
+      if (wanted !== known && !(await call.rename(wanted))) {
+        name.value = known
+        setText(notice, `Names can’t change while someone is being recorded, so you’re still ${known}. Press ${button} to go on.`)
+        return
+      }
+      // They may have picked another camera in the meantime, which is still opening.
+      if (!closed && !isOpening) call.join(devices)
+    } catch (error) {
+      console.error(error)
+      setText(notice, 'Your name couldn’t be saved. Try again.')
+    } finally {
+      isJoining = false
+      allow()
+    }
+  }
+  name.onkeydown = (event) => {
+    if (event.key === 'Enter' && !event.isComposing) join.click()
+  }
   void navigator.storage.persist()
   open().catch(failed)
 
@@ -243,11 +276,19 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
         h('div', { className: 'stack' },
           h('h1', {}, heading),
           notice,
+          h('label', { className: 'field' }, h('span', {}, 'Your name on the recording'), name),
           h('label', { className: 'field' }, h('span', {}, 'Camera'), camera),
           h('label', { className: 'field' }, h('span', {}, 'Microphone'), microphone),
           h('fieldset', {}, h('legend', {}, 'Are you wearing headphones?'), choice('Yes', true), choice('I don’t have any', false)),
           h('div', { className: 'row' }, join, extra)))),
-    ...(updateExtra && { update: updateExtra }),
+    update() {
+      updateExtra?.()
+      const now = call.me?.name
+      if (now === undefined || now === known) return
+      // The host corrected it. What the person has typed themselves stays.
+      if (name.value === known) name.value = now
+      known = now
+    },
     close() {
       closed = true
       stopLevel()

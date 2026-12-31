@@ -113,6 +113,9 @@ async function hostRoute(request: Request, env: Env, path: string[]): Promise<Re
       const { participantId, token } = accept(await session.invite(readText((await readJson(request)).name, 80, 'name')))
       return Response.json({ participantId, token: `${sessionId}.${token}` })
     }
+    case 'PUT people/:id':
+      accept(await session.rename(check(person, ID, 'person'), readText((await readJson(request)).name, 80, 'name')))
+      return Response.json({})
     case 'POST invites/:id':
       return Response.json({ token: `${sessionId}.${accept(await session.renewInvite(check(person, ID, 'person'))).token}` })
     case 'DELETE invites/:id':
@@ -150,6 +153,11 @@ async function browserRoute(request: Request, env: Env, path: string[]): Promise
   if (s === 's' && tracks === 'call' && track === undefined && request.method === 'POST') {
     const { token } = accept(await env.SESSIONS.getByName(check(id, ID, 'session')).joinCall({ secret: bearer(request) }))
     return Response.json({ token })
+  }
+  if (s === 's' && tracks === 'name' && track === undefined && request.method === 'POST') {
+    const name = readText((await readJson(request)).name, 80, 'name')
+    accept(await env.SESSIONS.getByName(check(id, ID, 'session')).renameSelf({ secret: bearer(request) }, name))
+    return Response.json({})
   }
   if (s !== 's' || tracks !== 'tracks' || rest.length > 0) throw new HttpError(404, 'Not found')
   const sessionId = check(id, ID, 'session')
