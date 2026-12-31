@@ -62,9 +62,13 @@ async function hasLink({ id, link }: Person): Promise<boolean> {
 
 /** Copies a guest's link. If they were removed, or it was made on another computer, a new one replaces it. */
 async function copyLink(sessionId: string, person: Person): Promise<void> {
-  if (!(await hasLink(person)))
-    saveLink(person.id, (await api<{ token: string }>(`/${sessionId}/invites/${person.id}`, 'POST')).token)
-  await navigator.clipboard.writeText(localStorage.getItem(linkKey(person.id))!)
+  const link = async () => {
+    if (!(await hasLink(person)))
+      saveLink(person.id, (await api<{ token: string }>(`/${sessionId}/invites/${person.id}`, 'POST')).token)
+    return new Blob([localStorage.getItem(linkKey(person.id))!], { type: 'text/plain' })
+  }
+  // Safari only lets a page copy right after a click, so the text comes later.
+  await navigator.clipboard.write([new ClipboardItem({ 'text/plain': link() })])
 }
 
 function showCopied(button: HTMLButtonElement, text: string): void {

@@ -457,6 +457,13 @@ test('a camera that slows down is told to the person and the host, until it is o
   call.online = false
   expect(callNotice(call, 'offline')).toBe('offline')
   call.online = true
+  // With the disk full, some of it is only in memory, and a reload would lose that.
+  call.trouble = 'disk-full'
+  expect(callNotice(call, 'offline')).not.toBe(warning)
+  // An older recording that can't be sent changes nothing.
+  call.trouble = 'auth'
+  expect(callNotice(call, 'offline')).toBe(warning)
+  call.trouble = null
   cam().data(fragment(4, 120))
   await expect.poll(told).toEqual(['slow-camera', null])
   expect(callNotice(call, 'offline')).not.toBe(warning)
@@ -464,5 +471,5 @@ test('a camera that slows down is told to the person and the host, until it is o
   await expect.poll(told).toEqual(['slow-camera', null, 'slow-camera'])
   state()
   await expect.poll(told).toEqual(['slow-camera', null, 'slow-camera', null])
-  expect(call.isSlow).toBe(false)
+  expect(callNotice(call, 'offline')).not.toBe(warning)
 })

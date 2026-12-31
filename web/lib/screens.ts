@@ -74,7 +74,7 @@ export function playOthers(live: LiveCall): () => void {
 /** What to say when the call or its backup is in trouble. The recording comes first, so being offline does too. */
 export function callNotice(call: Call, offline: string): string {
   if (!call.online) return offline
-  if (call.isSlow) return 'Your camera has slowed down. Reload this page to fix it. The recording so far is safe.'
+  if (call.shouldReload) return 'Your camera has slowed down. Reload this page to fix it. The recording so far is safe.'
   if (call.isCallDown) return 'You can’t see or hear each other yet. We’re connecting the call. Recording works either way.'
   return call.state?.backup === 'failed' ? 'The backup of the call isn’t running. The real recording is fine.' : ''
 }
@@ -200,10 +200,19 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
 export function saveCopies(call: Call, sendTo: string) {
   const element = h('div', { className: 'stack' })
   const render = keyed(element)
+  const notice = h('p', { className: 'notice', role: 'alert' })
+  const failed = (error: unknown) => {
+    // They closed the window for saving.
+    if (!isAbort(error)) setText(notice, 'That file couldn’t be saved. The disk may be too full. Make some room and try again.')
+  }
+  const save = (track: Track) => {
+    setText(notice, '')
+    return call.save(track)
+  }
   type Track = TrackRecord & { isSaved?: boolean }
   const key = (tracks: Track[]) => tracks.map((t) => `${t.trackId} ${t.isSaved}`).join()
   const buttons = (tracks: Track[]) => h('div', { className: 'row' }, ...tracks.map((track) =>
-    action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => call.save(track), console.error)))
+    action(`Save the ${track.kind === 'cam' ? 'video' : 'sound'}${track.isSaved ? ' again' : ''}`, track.isSaved ? 'quiet' : 'main', () => save(track), failed)))
   return {
     element,
     update() {
@@ -215,6 +224,7 @@ export function saveCopies(call: Call, sendTo: string) {
           call.hasGap && h('p', {}, 'A file you saved isn’t complete. Keep this page open too.'),
         ].filter((e) => e !== false) : []),
         ...(stuck.length ? [h('p', {}, `Part of the recording couldn’t be uploaded. Save a copy of each file and send it to ${sendTo}.`), buttons(stuck)] : []),
+        ...(failing.length + stuck.length ? [notice] : []),
       ])
     },
   }

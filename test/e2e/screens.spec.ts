@@ -104,11 +104,18 @@ test('an upload that keeps failing for 5 minutes offers the files, and still goe
   await expect(guest.getByText('Trying again')).toBeVisible()
   await expect(guest.getByText('Your computer is still sending it to George')).toBeHidden()
   await snap(guest, 'guest-failing')
+  const refused = guest.getByText('That file couldn’t be saved. The disk may be too full. Make some room and try again.')
+  await guest.evaluate(() => {
+    window.showSaveFilePicker = async () => Promise.reject(new DOMException('full', 'QuotaExceededError'))
+  })
+  await button(guest, 'Save the video').click()
+  await expect(refused).toBeVisible()
   await guest.evaluate(() => {
     window.showSaveFilePicker = async () => ({ createWritable: async () => new WritableStream() })
   })
   await button(guest, 'Save the video').click()
   await expect(button(guest, 'Save the video again')).toBeVisible()
+  await expect(refused).toBeHidden()
   // Safari has no window for saving, so there it is a download.
   await guest.evaluate(() => void (window.showSaveFilePicker = undefined))
   const [download] = await Promise.all([guest.waitForEvent('download'), button(guest, 'Save the sound').click()])

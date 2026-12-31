@@ -23,13 +23,13 @@ const trak = (id: number, kind: string, scale: number) => box('trak',
 export const header = () => file(box('ftyp', text('isom')), box('moov', trak(1, 'soun', 48000), trak(2, 'vide', SCALE)))
 
 /** The length is either given for each picture, or once for all of them. */
-const traf = (id: number, length: number, count: number, isSame: boolean) => {
-  const each = u32(Math.round(length / count))
-  const samples = Array.from({ length: count }, () => file(...(isSame ? [] : [each]), u32(9)))
+const traf = (id: number, length: number, count: number, isSame: boolean, last = length / count) => {
+  const each = u32(Math.round((length - last) / Math.max(1, count - 1)))
+  const samples = Array.from({ length: count }, (_, i) => file(...(isSame ? [] : [i === count - 1 ? u32(Math.round(last)) : each]), u32(9)))
   return box('traf',
     box('tfhd', u32(isSame ? 0x20008 : 0x20000), u32(id), ...(isSame ? [each] : [])),
     box('tfdt', u32(0), u32(0)),
     box('trun', u32(isSame ? 0x201 : 0x301), u32(count), u32(0), ...samples))
 }
-export const fragment = (seconds: number, frames: number, isSame = false) =>
-  file(box('moof', traf(1, seconds * 48000, 200, true), traf(2, seconds * SCALE, frames, isSame)), box('mdat', new Uint8Array(300)))
+export const fragment = (seconds: number, frames: number, isSame = false, last = seconds / frames) =>
+  file(box('moof', traf(1, seconds * 48000, 200, true), traf(2, seconds * SCALE, frames, isSame, last * SCALE)), box('mdat', new Uint8Array(300)))

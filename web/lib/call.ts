@@ -1,6 +1,6 @@
 import { type Alert, Recorder, recover, saveCopy, ServerClock, Store, type TrackRecord } from '../../src/recorder/index.ts'
 import type { Command, SessionState, Trouble } from '../../src/shared/protocol.ts'
-import { clearOldFiles, openFile } from './browser.ts'
+import { openFile, removeFiles } from './browser.ts'
 import { Follower } from './follower.ts'
 import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
@@ -34,8 +34,8 @@ export class Call {
   takeId: string | null = null
   /** The last thing that went wrong on this computer. */
   trouble: Trouble | null = null
-  /** The recorded picture is far too slow at the moment. Any other trouble matters more. */
-  isSlow = false
+  /** The recorded picture is far too slow at the moment. */
+  #isSlow = false
   /** Tracks that the server won't take in full. The person can save and send them by hand. */
   readonly stuck = new Map<string, TrackRecord & { isSaved?: boolean }>()
   readonly timeLeft = new TimeLeft()
@@ -80,7 +80,7 @@ export class Call {
       onAlert: (alert) => void this.#alert(alert).catch(console.error),
       onSlow: (isSlow) => {
         // The last pieces are read after the take is over.
-        this.isSlow = isSlow && this.takeId !== null
+        this.#isSlow = isSlow && this.takeId !== null
         this.#tellTrouble()
       },
       onTakeDone: (sessionId, takeId) => {
@@ -107,7 +107,7 @@ export class Call {
       isLive,
       onChange: (takeId) => {
         this.takeId = takeId
-        this.isSlow = false
+        this.#isSlow = false
         this.#tellTrouble()
         if (takeId) this.#setTrouble(null)
         else void this.#checkDevices()
@@ -124,7 +124,7 @@ export class Call {
   static async open(onChange: () => void): Promise<Call> {
     const call = new Call(await Store.open(), onChange)
     await call.#recover()
-    void clearOldFiles().catch(console.error)
+    void removeFiles().catch(console.error)
     addEventListener('beforeunload', (event) => {
       if (call.takeId || call.pending > 0) event.preventDefault()
     })
@@ -155,6 +155,14 @@ export class Call {
     // An earlier recording may have been for someone else.
     const mine = this.#recorder.uploader.unsent.filter((t) => t.sessionId === this.member?.sessionId)
     return mine.map((t) => ({ ...t, isSaved: this.#savedEarly.has(t.trackId) }))
+  }
+
+  /**
+   * The camera is far too slow, and a new start may help. With any other trouble in this take,
+   * a part of it may only be in memory, and a reload would lose that.
+   */
+  get shouldReload(): boolean {
+    return this.#isSlow && (this.trouble === null || this.trouble === 'auth')
   }
 
   /** The person this page belongs to. */
@@ -204,6 +212,7 @@ export class Call {
           this.#closeDevices()
           if (why !== 'deleted') return
           forgetMembership(member)
+          await removeFiles(member.sessionId).catch(console.error)
           await this.#recorder.uploader.forget(member.sessionId)
           this.#onChange()
         })
@@ -252,7 +261,7 @@ export class Call {
 
   async save(track: TrackRecord): Promise<void> {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
-    const file = await openFile(suggestedName)
+    const file = await openFile(suggestedName, track.sessionId)
     const missing = await saveCopy(this.#store, track.trackId, file.out, this.#recorder.uploader.inMemory(track.trackId))
     await file.done()
     if (this.stuck.has(track.trackId)) this.stuck.set(track.trackId, { ...track, isSaved: true })
@@ -356,7 +365,7 @@ export class Call {
   }
 
   #tellTrouble(): void {
-    this.#socket?.setTrouble(this.trouble ?? (this.isSlow ? 'slow-camera' : null))
+    this.#socket?.setTrouble(this.shouldReload ? 'slow-camera' : this.trouble)
     this.#onChange()
   }
 
@@ -398,5 +407,6 @@ export class Call {
 /** Deletes what an earlier page left of a session that no longer exists. */
 export async function forgetSession(sessionId: string): Promise<void> {
   forgetMemberships(sessionId)
+  await removeFiles(sessionId).catch(console.error)
   await (await Store.open()).deleteSession(sessionId)
 }

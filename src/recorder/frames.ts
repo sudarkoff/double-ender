@@ -1,6 +1,8 @@
-/** Cameras go down to about 15 in a dark room. Below this, something is wrong. */
-const SLOW_FPS = 10
+/** Some cameras go down to 5 in a dark room. Below that, something is wrong. */
+const SLOW_FPS = 5
 const SLOW_SECONDS = 3
+/** A picture that lasts longer than this is the last one before the computer went to sleep. */
+const LONGEST_SECONDS = 2
 /** The boxes read here are small. A larger one means that this isn't the kind of file we know. */
 const MAX_BOX = 1024 * 1024
 
@@ -30,14 +32,14 @@ function sameLength(tfhd: DataView): number {
   return flags & 0x8 ? tfhd.getUint32(8 + (flags & 0x1 ? 8 : 0) + (flags & 0x2 ? 4 : 0)) : 0
 }
 
-/** How long the pictures of one run are together, in the units of the track. */
-function lengthOf(trun: DataView, count: number, same: number): number {
+/** How long the pictures of one run are together, in the units of the track. None counts for more than `longest`. */
+function lengthOf(trun: DataView, count: number, same: number, longest: number): number {
   const flags = trun.getUint32(0)
-  if (!(flags & 0x100)) return count * same
+  if (!(flags & 0x100)) return count * Math.min(same, longest)
   const first = 8 + (flags & 0x1 ? 4 : 0) + (flags & 0x4 ? 4 : 0)
   const step = 4 * [0x100, 0x200, 0x400, 0x800].filter((flag) => flags & flag).length
   let sum = 0
-  for (let i = 0; i < count; i++) sum += trun.getUint32(first + i * step)
+  for (let i = 0; i < count; i++) sum += Math.min(trun.getUint32(first + i * step), longest)
   return sum
 }
 
@@ -122,7 +124,7 @@ export class FrameRate {
         if (run.type !== 'trun') continue
         const count = run.data.getUint32(4)
         frames += count
-        length += lengthOf(run.data, count, sameLength(head))
+        length += lengthOf(run.data, count, sameLength(head), LONGEST_SECONDS * this.#track.scale)
       }
       const seconds = length / this.#track.scale
       this.#slowSeconds = frames < seconds * SLOW_FPS ? this.#slowSeconds + seconds : 0

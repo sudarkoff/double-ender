@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { clearOldFiles, isSafari, isSupported, openFile } from '../../web/lib/browser.ts'
+import { isSafari, isSupported, openFile, removeFiles } from '../../web/lib/browser.ts'
 import { mediaError } from '../../web/lib/screens.ts'
 
 afterEach(() => void vi.unstubAllGlobals())
@@ -36,7 +36,7 @@ test('with a save window, the file goes where the person says', async () => {
   const out = new WritableStream<Uint8Array>()
   const showSaveFilePicker = vi.fn(async () => ({ createWritable: async () => out }))
   vi.stubGlobal('window', { showSaveFilePicker })
-  const file = await openFile('cam_1.mp4')
+  const file = await openFile('cam_1.mp4', 's_1')
   expect(showSaveFilePicker).toHaveBeenCalledWith({ suggestedName: 'cam_1.mp4' })
   expect(file.out).toBe(out)
   await file.done()
@@ -47,7 +47,7 @@ function folder(files: Record<string, number> = {}) {
   const written: string[] = []
   const names = new Map(Object.entries(files))
   const directory = {
-    getFileHandle: async (name: string) => ({
+    getFileHandle: async (name: string) => (names.set(name, Date.now()), {
       createWritable: async () => new WritableStream<Uint8Array>({ write: (b) => void written.push(new TextDecoder().decode(b)) }),
       getFile: async () => new File([written.join('')], name, { type: 'video/mp4' }),
     }),
@@ -61,12 +61,12 @@ function folder(files: Record<string, number> = {}) {
 }
 
 test('without one, the file is downloaded once it is complete', async () => {
-  folder()
+  const names = folder()
   vi.stubGlobal('window', {})
   const link = { href: '', download: '', click: vi.fn() }
   vi.stubGlobal('document', { createElement: () => link })
   const urls = vi.spyOn(URL, 'createObjectURL')
-  const file = await openFile('cam_1.mp4')
+  const file = await openFile('cam_1.mp4', 's_1')
   const writer = file.out.getWriter()
   await writer.write(new TextEncoder().encode('one '))
   await writer.write(new TextEncoder().encode('two'))
@@ -76,15 +76,20 @@ test('without one, the file is downloaded once it is complete', async () => {
   expect(link.click).toHaveBeenCalledOnce()
   expect(link).toMatchObject({ download: 'cam_1.mp4', href: expect.stringMatching(/^blob:/) })
   expect(await (urls.mock.calls[0]![0] as File).text()).toBe('one two')
+  // Saving it again doesn't take up more room.
+  await openFile('cam_1.mp4', 's_1')
+  expect([...names.keys()]).toEqual(['s_1_cam_1.mp4'])
 })
 
-test('copies for downloads are cleared away after a day', async () => {
-  const names = folder({ old: Date.now() - 25 * 3600_000, new: Date.now() - 3600_000 })
-  await clearOldFiles()
-  expect([...names.keys()]).toEqual(['new'])
+test('copies for downloads are cleared away after an hour, and at once when their session is deleted', async () => {
+  const names = folder({ s_1_old: Date.now() - 61 * 60_000, s_1_new: Date.now() - 59 * 60_000, s_2_new: Date.now() })
+  await removeFiles()
+  expect([...names.keys()]).toEqual(['s_1_new', 's_2_new'])
+  await removeFiles('s_1')
+  expect([...names.keys()]).toEqual(['s_2_new'])
   // Not every browser has such a folder.
   vi.stubGlobal('navigator', {})
-  await clearOldFiles()
+  await removeFiles()
 })
 
 test('how to allow the camera depends on the browser', () => {

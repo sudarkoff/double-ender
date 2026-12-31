@@ -14,8 +14,15 @@ test('a picture that drops far below its frame rate is noticed, and so is its re
 test('short stalls and cameras that are slow in the dark are fine', () => {
   expect(slow([header(), fragment(2, 60), fragment(2, 3), fragment(2, 60)])).not.toContain(true)
   expect(slow([header(), fragment(4, 60), fragment(4, 60), fragment(4, 60)])).not.toContain(true)
+  // Some webcams go this low at night.
+  expect(slow([header(), fragment(4, 28), fragment(4, 20), fragment(4, 20)])).not.toContain(true)
   // Two slow pieces in a row are long enough.
   expect(slow([header(), fragment(2, 3), fragment(2, 3)])).toEqual([false, false, true])
+})
+
+test('waking up from sleep is not a slow camera', () => {
+  // The last picture before it lasts as long as the sleep.
+  expect(slow([header(), fragment(4, 120), fragment(3600, 60, false, 3598), fragment(4, 120)])).not.toContain(true)
 })
 
 test('a length that is the same for every picture counts too', () => {
