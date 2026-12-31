@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openPage, record, SECONDS, snap, startCall, test, type TestWindow, URL } from './helpers.ts'
+import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
 const row = (host: Page, sessionId: string) => host.locator('.sessions li').filter({ has: host.locator(`a[href="/host/${sessionId}"]`) })
@@ -194,4 +194,28 @@ test('a new session starts with the links, and the camera stays off until the ho
   await expect(button(host, 'Record')).toBeVisible()
   await host.reload()
   await expect(button(host, 'Record')).toBeVisible()
+})
+
+test('on another computer the page says that a new link replaces the old one', async () => {
+  const { sessionId } = await newSession('Sam')
+  const laptop = await openBrowser('laptop')
+  await laptop.grantPermissions(['clipboard-read', 'clipboard-write', 'camera', 'microphone'])
+  await laptop.addInitScript((token) => localStorage.setItem('hostToken', token), TOKEN)
+  const host = await openPage(laptop, `${URL}/host/${sessionId}`)
+  await expect(line(host, 'Sam')).toContainText('This computer doesn’t have their link. A new one replaces it.')
+  await button(host, 'Copy a new link').focus()
+  await host.keyboard.press('Enter')
+  await expect(button(host, 'Copied')).toBeVisible()
+  await expect(button(host, 'Copy Sam’s link')).toBeVisible()
+  await expect(line(host, 'Sam')).not.toContainText('replaces')
+  const link = await host.evaluate(() => navigator.clipboard.readText())
+  const guest = await openPage(await openBrowser('guest'), link)
+  await expect(guest.getByRole('checkbox')).toBeVisible()
+})
+
+test('a long title without spaces stays inside a narrow window', async () => {
+  const { host } = await newSession('Sam')
+  await host.setViewportSize({ width: 390, height: 800 })
+  await host.locator('h1').evaluate((h1) => void (h1.textContent = 'x'.repeat(200)))
+  expect(await host.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 })

@@ -113,6 +113,16 @@ function readPicture(settings: string | null): Picture | null {
   return typeof width === 'number' && typeof height === 'number' ? { width, height, frameRate: typeof frameRate === 'number' ? frameRate : 0 } : null
 }
 
+/** How many chunks of a track are known to exist. */
+const expected = (t: TrackRow) => Math.max(t.reported_seq, t.last_seq, t.stored - 1) + 1
+
+/** A take can go on long after everyone's computers are gone, so its length is that of the recordings. */
+function lengthMs(take: TakeRow, tracks: TrackRow[]): number {
+  const ends = tracks.filter((t) => t.take_id === take.id && expected(t) > 0).map((t) =>
+    (t.stored_to_ms ?? t.started_at_ms ?? take.record_pressed_at_ms) + (expected(t) - t.stored) * CHUNK_SECONDS * 1000)
+  return Math.max(0, Math.min(take.stopped_at_ms!, Math.max(0, ...ends)) - take.record_pressed_at_ms)
+}
+
 const refuse = (status: Refusal['status']): Refusal => ({ ok: false, status })
 const OK = { ok: true } as const
 const isSeq = (n: number, min = 0) => Number.isInteger(n) && n >= min && n <= MAX_SEQ
@@ -623,7 +633,6 @@ export class Session extends DurableObject<Env> {
       .map((p): Person => {
         const mine = tracks.filter((t) => t.participant_id === p.id)
         const cams = mine.filter((t) => t.kind === 'cam')
-        const expected = (t: TrackRow) => Math.max(t.reported_seq, t.last_seq, t.stored - 1) + 1
         // A browser reports the end only after sending all it has, so what is missing then is lost.
         const isIn = (take: TakeRow) => {
           const parts = mine.filter((t) => t.take_id === take.id && (t.ended === null || expected(t) > 0))
@@ -654,7 +663,7 @@ export class Session extends DurableObject<Env> {
       you,
       ended: session.ended === 1,
       take: running ? { id: running.id, startedAtMs: running.record_pressed_at_ms } : null,
-      takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds, startedAtMs: t.record_pressed_at_ms, durationMs: t.stopped_at_ms! - t.record_pressed_at_ms })),
+      takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds, startedAtMs: t.record_pressed_at_ms, durationMs: lengthMs(t, tracks) })),
       people,
       backup: this.#room.backup,
     }

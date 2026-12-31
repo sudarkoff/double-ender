@@ -150,33 +150,51 @@ async function openSession(sessionId: string): Promise<void> {
   let isSettingUp = false
   const allSessions = () => h('a', { className: 'name', href: '/host' }, 'All sessions')
 
+  /** One guest's line on the page with the links. It stays the same element, so that a button keeps its focus. */
+  function linkRow(id: string, name: string) {
+    const what = h('span', { className: 'what' })
+    let person: Person
+    /** The link that was last looked at, and whether this browser has it. */
+    let [link, isHere] = [undefined as string | null | undefined, true]
+    let said = ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function look(): Promise<void> {
+      const looked = (link = person.link)
+      const found = await hasLink(person)
+      if (looked !== link) return
+      isHere = found
+      update(person)
+    }
+    const say = (text: string) => {
+      said = text
+      update(person)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        said = ''
+        update(person)
+      }, 2000)
+    }
+    const button = action('', 'quiet', async () => {
+      await copyLink(sessionId, person)
+      say('Copied')
+      await look()
+    }, () => say('Couldn’t copy. Try again'))
+    function update(p: Person): void {
+      person = p
+      if (p.link !== link) void look().catch(console.error)
+      const isElsewhere = p.link !== null && !isHere
+      setText(what, describePerson(p, call.state!).what + (isElsewhere ? '. This computer doesn’t have their link. A new one replaces it.' : ''))
+      setText(button, said || (p.link && isHere ? `Copy ${name}’s link` : 'Copy a new link'))
+    }
+    return { id, element: h('li', {}, h('span', { className: 'name' }, name), what, button), update }
+  }
+
   /** The page a session opens on. The camera is off. */
   function share(): Screen {
     const list = h('ul', { className: 'people links' })
     const show = keyed(list)
     const notice = offline()
-    /** What a guest's button says for a moment after it was pressed. */
-    let said: { id: string; text: string } | undefined
-    const say = (id: string, text: string) => {
-      const mine = (said = { id, text })
-      update()
-      setTimeout(() => {
-        if (said !== mine) return
-        said = undefined
-        update()
-      }, 2000)
-    }
-    function update(): void {
-      const state = call.state!
-      const lines = guests().map((p) => ({ p, what: describePerson(p, state).what, text: said?.id === p.id ? said.text : p.link ? `Copy ${p.name}’s link` : 'Copy a new link' }))
-      show(JSON.stringify(lines.map(({ p, what, text }) => [p.id, p.name, p.link, what, text])), () => lines.map(({ p, what, text }) =>
-        h('li', {}, h('span', { className: 'name' }, p.name), h('span', { className: 'what' }, what),
-          action(text, 'quiet', async () => {
-            await copyLink(sessionId, p)
-            say(p.id, 'Copied')
-          }, () => say(p.id, 'Couldn’t copy. Try again')))))
-      setText(notice, call.online ? '' : 'You’re offline. We’re reconnecting.')
-    }
+    let rows: ReturnType<typeof linkRow>[] = []
     const { title } = call.state!
     return {
       tone: 'calm',
@@ -189,7 +207,14 @@ async function openSession(sessionId: string): Promise<void> {
           isSettingUp = true
           render()
         }, console.error), h('span', {}, 'When you’re ready to record'))),
-      update,
+      update() {
+        show(guests().map((g) => g.id).join(), () => {
+          rows = guests().map((g) => linkRow(g.id, g.name))
+          return rows.map((r) => r.element)
+        })
+        for (const row of rows) row.update(guests().find((g) => g.id === row.id)!)
+        setText(notice, call.online ? '' : 'You’re offline. We’re reconnecting.')
+      },
     }
   }
 
@@ -403,7 +428,8 @@ async function openSession(sessionId: string): Promise<void> {
       update() {
         const { takes, people: all } = call.state!
         if (takes.length === 0) return
-        const key = JSON.stringify([takes, all.map((p) => p.stored)])
+        // Not with every piece that comes late. Each answer takes reading all of them.
+        const key = JSON.stringify([takes.map((t) => [t.id, t.status]), all.map((p) => p.done)])
         if (key !== loaded && call.clock.local() - failedAtMs > 10_000) void load(key)
         show(JSON.stringify([takes, people]), () => [
           facts('Takes', takes.map((t, i) => [`Take ${i + 1}`, timeText(t.startedAtMs), takeLength(t)])),
@@ -427,7 +453,7 @@ async function openSession(sessionId: string): Promise<void> {
       element: h('main', {},
         h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state!.title), allSessions()),
         heading, text, notice, failure, stuck.element,
-        h('div', { className: 'stack push' }, isDone ? stats.element : bars,
+        h('div', { className: isDone ? 'stack' : 'stack push' }, isDone && stats.element, bars,
           h('div', { className: 'row' }, action('Record another take', 'main', () => call.command('reopen'), console.error), copy.element, finish))),
       update() {
         const state = call.state!
@@ -447,7 +473,7 @@ async function openSession(sessionId: string): Promise<void> {
             : 'The uploads are still going. Keep this page open until your own is done.')
         const total = state.people.reduce((sum, p) => sum + p.chunks - p.stored, 0)
         remaining.add(call.clock.local(), total)
-        const people = state.people.filter((p) => p.chunks > 0).map((p) => ({ name: p.name, percent: p.done ? 100 : Math.min(99, Math.floor((100 * p.stored) / p.chunks)), done: p.done }))
+        const people = state.people.filter((p) => p.chunks > 0 && !(isDone && p.done)).map((p) => ({ name: p.name, percent: p.done ? 100 : Math.min(99, Math.floor((100 * p.stored) / p.chunks)), done: p.done }))
         const left = minutesText(remaining.minutes()).toLowerCase()
         showBars(JSON.stringify([people, left]), () => people.map(({ name, percent, done }) => {
           const bar = progressBar()

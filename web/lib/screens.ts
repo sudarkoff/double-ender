@@ -123,6 +123,7 @@ export function setupScreen({ call, heading, button, top, extra, updateExtra }: 
       stream = await call.openDevices(devices)
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'OverconstrainedError') || !(devices.camera || devices.microphone)) throw error
+      if (closed) return
       // A device from last time is gone.
       delete devices.camera
       delete devices.microphone

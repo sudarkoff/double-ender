@@ -165,7 +165,8 @@ test('a take needs somebody in it', async () => {
   expect(await session.startTake([])).toEqual(refused(409))
 })
 
-test('deleting removes every object and answers 410 from then on', async () => {
+// It writes a thousand files, which takes a while on a busy computer.
+test('deleting removes every object and answers 410 from then on', { timeout: 20_000 }, async () => {
   const { host, mic } = await partial()
   for (let i = 0; i < 1005; i += 50) {
     const batch = Array.from({ length: 50 }, (_, n) => env.BUCKET.put(`rec/${sessionId}/t/p/tr/${i + n}`, 'x'))
@@ -309,7 +310,7 @@ test('the numbers of a finished session', async () => {
   const { host, takeId, mic, cam } = await recording()
   const guest = await person('guest')
   await ok(session.registerTrack(host, { ...cam, settings: { video: { width: 1920, height: 1080, frameRate: 30 }, audio: {} } }))
-  await ok(session.recordChunk(host, 'cam', { ...chunk(0), bytes: 4000 }))
+  await ok(session.recordChunk(host, 'cam', { ...chunk(0), bytes: 4000, endMs: pressed + 60_000 }))
   await ok(session.recordChunk(host, 'mic', { ...chunk(0), bytes: 50 }))
   await runInDurableObject(session, (_, s) => void s.storage.sql.exec('UPDATE takes SET record_pressed_at_ms = record_pressed_at_ms - 90000'))
   await ok(session.stopTake(takeId))
@@ -329,4 +330,26 @@ test('numbers from a browser that says nothing sensible about its camera', async
   await ok(session.recordChunk(host, 'mic', chunk(0)))
   await ok(session.recordChunk(host, 'cam', chunk(0)))
   expect((await ok(session.stats())).people).toMatchObject([{ bytes: 6, picture: null }])
+})
+
+test('a take that nobody stopped is as long as what was recorded', async () => {
+  const { host, takeId } = await recording()
+  const day = 24 * 3600_000
+  const pressed = Date.now() - day
+  const length = async () => (await ok(session.summary())).takes[0]!.durationMs
+  await runInDurableObject(session, (_, s) => void s.storage.sql.exec('UPDATE takes SET record_pressed_at_ms = ?', pressed))
+  await ok(session.recordChunk(host, 'mic', { ...chunk(0), startMs: pressed, endMs: pressed + 4000 }))
+  await ok(session.recordChunk(host, 'cam', { ...chunk(0), startMs: pressed, endMs: pressed + 4100 }))
+  await ok(session.stopTake(takeId))
+  expect(await length()).toBe(4100)
+  // Two more pieces exist, and haven't arrived.
+  await ok(session.reportSeq(host, 'cam', 2))
+  expect(await length()).toBe(12_100)
+})
+
+test('a take of which nothing came has no length', async () => {
+  const { takeId } = await recording()
+  await runInDurableObject(session, (_, s) => void s.storage.sql.exec('UPDATE takes SET record_pressed_at_ms = record_pressed_at_ms - 90000'))
+  await ok(session.stopTake(takeId))
+  expect((await ok(session.summary())).takes[0]!.durationMs).toBe(0)
 })
