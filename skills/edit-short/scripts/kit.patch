@@ -1,0 +1,680 @@
+diff --git a/plugins/vibe-editing/lib/_shared/asr.py b/plugins/vibe-editing/lib/_shared/asr.py
+index 0d44601..e7b8b34 100644
+--- a/plugins/vibe-editing/lib/_shared/asr.py
++++ b/plugins/vibe-editing/lib/_shared/asr.py
+@@ -21,7 +21,7 @@ from vibe_credentials import load_keys
+ load_keys()
+ 
+ GROQ_MODEL = "whisper-large-v3"
+-MLX_MODEL = "mlx-community/whisper-large-v3-mlx"
++MLX_MODEL = os.environ.get("VIBE_MLX_MODEL") or "mlx-community/whisper-large-v3-mlx"
+ AAI_BASE = "https://api.assemblyai.com"
+ AAI_MODELS = ["universal-3-5-pro", "universal-2"]
+ 
+@@ -43,6 +43,8 @@ def content_digest(path):
+ 
+ 
+ def api_key(name: str, config_path: str | None = None) -> str | None:
++    if os.environ.get("VIBE_OFFLINE") == "1":  # never upload audio, even if a key exists
++        return None
+     return os.environ.get(name)
+ 
+ 
+diff --git a/plugins/vibe-editing/lib/_shared/bench.py b/plugins/vibe-editing/lib/_shared/bench.py
+index fec94ed..9636de1 100644
+--- a/plugins/vibe-editing/lib/_shared/bench.py
++++ b/plugins/vibe-editing/lib/_shared/bench.py
+@@ -23,7 +23,7 @@ Usage:
+ Writes intermediate files to /tmp/_acq_bench/ (cleaned up at end).
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/lib/_shared/fast_encode.py b/plugins/vibe-editing/lib/_shared/fast_encode.py
+index d1dc595..2b3c679 100644
+--- a/plugins/vibe-editing/lib/_shared/fast_encode.py
++++ b/plugins/vibe-editing/lib/_shared/fast_encode.py
+@@ -20,7 +20,7 @@ Env overrides (flip behaviour without code edits):
+     VIBE_FAST=0         alias for VIBE_ENCODER=x264
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/lib/_shared/handoff_validator.py b/plugins/vibe-editing/lib/_shared/handoff_validator.py
+index 5208691..d67453d 100644
+--- a/plugins/vibe-editing/lib/_shared/handoff_validator.py
++++ b/plugins/vibe-editing/lib/_shared/handoff_validator.py
+@@ -25,7 +25,7 @@ Generic skill — no brand baked in.
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/lib/_shared/parallel.py b/plugins/vibe-editing/lib/_shared/parallel.py
+index f26061e..100c1eb 100644
+--- a/plugins/vibe-editing/lib/_shared/parallel.py
++++ b/plugins/vibe-editing/lib/_shared/parallel.py
+@@ -20,7 +20,7 @@ runs at most VIBE_ENCODE_SLOTS (default 3) regardless of how many callers. Disab
+ VIBE_NO_ENCODE_GATE=1.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/lib/_shared/pick_music.py b/plugins/vibe-editing/lib/_shared/pick_music.py
+index 9c1d825..eb7122e 100644
+--- a/plugins/vibe-editing/lib/_shared/pick_music.py
++++ b/plugins/vibe-editing/lib/_shared/pick_music.py
+@@ -10,7 +10,7 @@ Usage: pick_music.py [--used "sub1|sub2|..."] [--n 6] [--folder "(1) Calm"]
+                      [--index P] [--approved P] [--blacklist P]
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/lib/_shared/precision_cut.py b/plugins/vibe-editing/lib/_shared/precision_cut.py
+index abf4a17..e6d4ac6 100644
+--- a/plugins/vibe-editing/lib/_shared/precision_cut.py
++++ b/plugins/vibe-editing/lib/_shared/precision_cut.py
+@@ -20,7 +20,7 @@ is FUSED to a loud next/cut word, to stop a leftover bleed). --floor: set ~7-10
+ mean_volume (run `ffmpeg -i RAW -af volumedetect -f null -` first). Quiet talker ~-33dB -> -52dB.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/lib/_shared/testimonial_reframe.py b/plugins/vibe-editing/lib/_shared/testimonial_reframe.py
+index a04bdf6..8a36d1f 100644
+--- a/plugins/vibe-editing/lib/_shared/testimonial_reframe.py
++++ b/plugins/vibe-editing/lib/_shared/testimonial_reframe.py
+@@ -14,7 +14,7 @@ HOW (no vidstab — vidstab rubber-banded/swam the frame):
+   Render: crop+resize per frame in OpenCV, pipe raw -> ffmpeg h264_videotoolbox, remux source audio.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/audit-visual/scripts/check.py b/plugins/vibe-editing/skills/audit-visual/scripts/check.py
+index a0b94ae..5c0bd39 100644
+--- a/plugins/vibe-editing/skills/audit-visual/scripts/check.py
++++ b/plugins/vibe-editing/skills/audit-visual/scripts/check.py
+@@ -42,7 +42,7 @@ Usage:
+ """
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/caption-clips/scripts/burn_captions.py b/plugins/vibe-editing/skills/caption-clips/scripts/burn_captions.py
+index 7dc271d..903ca64 100755
+--- a/plugins/vibe-editing/skills/caption-clips/scripts/burn_captions.py
++++ b/plugins/vibe-editing/skills/caption-clips/scripts/burn_captions.py
+@@ -8,7 +8,7 @@
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/caption-clips/scripts/caption_director.py b/plugins/vibe-editing/skills/caption-clips/scripts/caption_director.py
+index f02cbb6..1560132 100644
+--- a/plugins/vibe-editing/skills/caption-clips/scripts/caption_director.py
++++ b/plugins/vibe-editing/skills/caption-clips/scripts/caption_director.py
+@@ -22,7 +22,7 @@ def _acq_load_keys():
+             return
+ _acq_load_keys()
+ # ── end keys ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/caption-clips/scripts/generate_spice.py b/plugins/vibe-editing/skills/caption-clips/scripts/generate_spice.py
+index 387a42d..578543a 100644
+--- a/plugins/vibe-editing/skills/caption-clips/scripts/generate_spice.py
++++ b/plugins/vibe-editing/skills/caption-clips/scripts/generate_spice.py
+@@ -30,7 +30,7 @@ Style-stream JSON (all keys optional):
+   ("words" may also be the top-level object directly.) w=weight tier, i=italic, c=voice, q=quoted.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+@@ -121,6 +121,7 @@ def is_number(token: str) -> bool:
+ 
+ 
+ _FONT_CACHE = {}
++MEASURE_FONT = "Montserrat-ExtraBold.otf"  # preset "measure_font" overrides (custom fonts)
+ def line_width_px(text: str, px: int) -> int:
+     """Rendered width of `text` at `px` using Montserrat Bold (the widest common weight — a
+     conservative estimate so the safe-zone cap never under-shrinks). Falls back to a char-advance
+@@ -129,7 +130,7 @@ def line_width_px(text: str, px: int) -> int:
+         from PIL import ImageFont
+         f = _FONT_CACHE.get(px)
+         if f is None:
+-            f = ImageFont.truetype(str(SKILL / "fonts" / "free_font" / "Montserrat-ExtraBold.otf"), px)
++            f = ImageFont.truetype(str(SKILL / "fonts" / "free_font" / MEASURE_FONT), px)
+             _FONT_CACHE[px] = f
+         return f.getbbox(text)[2]
+     except Exception:
+@@ -157,6 +158,8 @@ def main() -> int:
+     a = ap.parse_args()
+ 
+     P = json.loads(a.preset.read_text())
++    global MEASURE_FONT
++    MEASURE_FONT = P.get("measure_font", MEASURE_FONT)
+     words = json.loads(a.transcript.read_text())["words"]
+     N = len(words)
+     if not N:
+@@ -208,7 +211,10 @@ def main() -> int:
+     def color_hex(i):
+         if number_color and is_number(words[i]["word"]):
+             return number_color
+-        return colors.get(voice_of(i), colors.get("speaker", "FFFFFF"))
++        voice = voice_of(i)
++        if voice == default_voice and weight_of(i) in P.get("weight_colors", {}):
++            return P["weight_colors"][weight_of(i)]  # key-word colour
++        return colors.get(voice, colors.get("speaker", "FFFFFF"))
+ 
+     def size_of(i):
+         # \fscx/\fscy percent. Style stream 's' = a tier name ("emph"/"strong"/"peak") or a raw
+@@ -251,7 +257,8 @@ def main() -> int:
+             chunks.append(cur); cur = [i]
+         else:
+             cur.append(i)
+-        if wd["word"].rstrip().endswith((".", "?", "!", ",")):
++        # "brk": true in the style stream = end the caption here (spice_format strips punctuation).
++        if wd["word"].rstrip().endswith((".", "?", "!", ",")) or spec(i).get("brk"):
+             chunks.append(cur); cur = []
+     if cur:
+         chunks.append(cur)
+diff --git a/plugins/vibe-editing/skills/caption-clips/scripts/jumpcut.py b/plugins/vibe-editing/skills/caption-clips/scripts/jumpcut.py
+index d94930a..0166223 100755
+--- a/plugins/vibe-editing/skills/caption-clips/scripts/jumpcut.py
++++ b/plugins/vibe-editing/skills/caption-clips/scripts/jumpcut.py
+@@ -27,7 +27,7 @@ Tuning:
+ """
+ from __future__ import annotations
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/caption-clips/scripts/spice_format.py b/plugins/vibe-editing/skills/caption-clips/scripts/spice_format.py
+index 28378a0..41f9ace 100644
+--- a/plugins/vibe-editing/skills/caption-clips/scripts/spice_format.py
++++ b/plugins/vibe-editing/skills/caption-clips/scripts/spice_format.py
+@@ -200,6 +200,10 @@ PROPER_WORDS = {
+ }
+ 
+ 
++# More names and terms to keep as written, as a JSON list in VIBE_PROPER_WORDS.
++import json as _json, os as _os
++PROPER_WORDS |= set(_json.loads(_os.environ.get("VIBE_PROPER_WORDS") or "[]"))
++
+ # STT misspellings -> canonical form. Add your own recurring Whisper mishearings here
+ # (e.g. "jon": "John") so the captioner auto-corrects them.
+ MISSPELLINGS = {
+diff --git a/plugins/vibe-editing/skills/caption-clips/scripts/spice_tabs.py b/plugins/vibe-editing/skills/caption-clips/scripts/spice_tabs.py
+index 83bcd13..357fa7c 100644
+--- a/plugins/vibe-editing/skills/caption-clips/scripts/spice_tabs.py
++++ b/plugins/vibe-editing/skills/caption-clips/scripts/spice_tabs.py
+@@ -19,7 +19,7 @@ Usage:
+       --point "3.38:#1:OFFER" --point "8.02:#2:MARKETING" ... [--y 1140] [--fs N] [--out out.ass]
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/auto_refine.py b/plugins/vibe-editing/skills/edit/scripts/auto_refine.py
+index a99ee5e..aa9c95d 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/auto_refine.py
++++ b/plugins/vibe-editing/skills/edit/scripts/auto_refine.py
+@@ -23,7 +23,7 @@ Manifest format (JSON):
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/batch_cut.py b/plugins/vibe-editing/skills/edit/scripts/batch_cut.py
+index c6e0764..8605b5a 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/batch_cut.py
++++ b/plugins/vibe-editing/skills/edit/scripts/batch_cut.py
+@@ -11,7 +11,7 @@ Each candidate dict needs: label, slug, start_wav, end_wav. Fillers are read fro
+ <fillers-dir>/<label>.json if present (the merged fillers+llm_edit cut-list).
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/cut_by_phrase.py b/plugins/vibe-editing/skills/edit/scripts/cut_by_phrase.py
+index 791b0a5..7c1ea90 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/cut_by_phrase.py
++++ b/plugins/vibe-editing/skills/edit/scripts/cut_by_phrase.py
+@@ -4,7 +4,7 @@ HAND-CUT: locate the HOOK phrase start + PAYOFF phrase end (word-precise) in the
+ transcript near near_t0, then multicut + multifinish → 20_DELIVER. Editorial phrases chosen by hand,
+ so the boundaries are exactly the strong hook and the clean payoff (the method that nailed CleanYourSocials)."""
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/cut_clip.py b/plugins/vibe-editing/skills/edit/scripts/cut_clip.py
+index 3033cdb..c3ac740 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/cut_clip.py
++++ b/plugins/vibe-editing/skills/edit/scripts/cut_clip.py
+@@ -21,7 +21,7 @@ Build ONE ffmpeg filter_complex that:
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/cut_design.py b/plugins/vibe-editing/skills/edit/scripts/cut_design.py
+index 938f3d4..1d01a2f 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/cut_design.py
++++ b/plugins/vibe-editing/skills/edit/scripts/cut_design.py
+@@ -17,7 +17,7 @@ Prints the winning cut transcript + its gate verdict + how many iterations it to
+ """
+ from __future__ import annotations
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/make_proxy.py b/plugins/vibe-editing/skills/edit/scripts/make_proxy.py
+index 25cdd00..f3b5579 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/make_proxy.py
++++ b/plugins/vibe-editing/skills/edit/scripts/make_proxy.py
+@@ -9,7 +9,7 @@ on the proxy (4x less data per step), then final-render the APPROVED clips from
+     python3 make_proxy.py source_4k.mp4 [--out source.proxy.mp4] [--max 1920]
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/multicut.py b/plugins/vibe-editing/skills/edit/scripts/multicut.py
+index 249ec19..adf2057 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/multicut.py
++++ b/plugins/vibe-editing/skills/edit/scripts/multicut.py
+@@ -25,7 +25,7 @@ LOCKED GOTCHAS (each cost a round; do not regress):
+   - ENCODE via fast_encode.encoder_args() (VideoToolbox HW). NEVER hand-write libx264.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/organize_assets.py b/plugins/vibe-editing/skills/edit/scripts/organize_assets.py
+index 130e465..b0b5fec 100755
+--- a/plugins/vibe-editing/skills/edit/scripts/organize_assets.py
++++ b/plugins/vibe-editing/skills/edit/scripts/organize_assets.py
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """Rebuild asset library from disk + extract any missing zips. Verbose output."""
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/qa_audit.py b/plugins/vibe-editing/skills/edit/scripts/qa_audit.py
+index 32fe3f4..2d0a96d 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/qa_audit.py
++++ b/plugins/vibe-editing/skills/edit/scripts/qa_audit.py
+@@ -12,7 +12,7 @@ Reference reels: ~/Downloads/qa-mining/reference-reels/  (printed for comparison
+ Exit 0 = pass, 1 = fail. Usage: qa_audit.py CLIP.mp4 --edl EDL.json [--format qa] [--ref-dir DIR]
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/qa_reframe_v2.py b/plugins/vibe-editing/skills/edit/scripts/qa_reframe_v2.py
+index f7231f5..c535e92 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/qa_reframe_v2.py
++++ b/plugins/vibe-editing/skills/edit/scripts/qa_reframe_v2.py
+@@ -32,7 +32,7 @@ SCENE-SPLIT (--scene-split):
+   and trim ~2 frames off each INTERNAL seam — a stray transition frame at a seam reframes as a flash.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/recut.py b/plugins/vibe-editing/skills/edit/scripts/recut.py
+index eb9cebf..c9197fb 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/recut.py
++++ b/plugins/vibe-editing/skills/edit/scripts/recut.py
+@@ -17,7 +17,7 @@ Brand-agnostic: project root, per-episode source/words paths, host/guest names,
+ music dir and client_slug all come from --config (see config/example_config.json). NO brand names here.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/edit/scripts/reqc.py b/plugins/vibe-editing/skills/edit/scripts/reqc.py
+index 6ec0562..f478832 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/reqc.py
++++ b/plugins/vibe-editing/skills/edit/scripts/reqc.py
+@@ -41,7 +41,7 @@ def _acq_load_keys():
+             return
+ _acq_load_keys()
+ # ── end keys ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+@@ -82,6 +82,8 @@ FILLERS = {"um","uh","ah","mm","mmhmm","mhm","uhh","umm","er"}
+ 
+ 
+ def _key():
++    if os.environ.get("VIBE_OFFLINE") == "1":  # never upload audio, even if a key exists
++        return None
+     k = os.environ.get("GROQ_API_KEY")
+     if k:
+         return k
+@@ -94,6 +96,9 @@ def _key():
+ 
+ 
+ def transcribe(mp4: Path, key: str) -> dict:
++    if not key:  # offline: shared local transcriber
++        import asr
++        return asr.transcribe(str(mp4))
+     mp3 = tempfile.mktemp(suffix=".mp3")
+     subprocess.run(["ffmpeg","-y","-v","error","-i",str(mp4),"-ac","1","-ar","16000",
+                     "-c:a","libmp3lame","-b:a","64k",mp3], check=True)
+@@ -210,7 +215,7 @@ def qc_one(mp4: Path, key: str, project=None) -> dict:
+     v = next((s for s in streams if s["codec_type"]=="video"), {})
+     a = next((s for s in streams if s["codec_type"]=="audio"), None)
+     extra = [s for s in streams if s["codec_type"] not in ("video","audio")]
+-    if (v.get("width"), v.get("height")) != (2160, 3840):
++    if (v.get("width"), v.get("height")) not in ((2160, 3840), (1080, 1920)):
+         issues.append(f"RES {v.get('width')}x{v.get('height')} (want 2160x3840)")
+     if extra:
+         issues.append(f"{len(extra)} stray non-AV stream(s)")
+@@ -332,7 +337,7 @@ def main():
+     a = ap.parse_args()
+     key = _key()
+     if not key:
+-        print("ERROR: no GROQ_API_KEY", file=sys.stderr); return 2
++        print("(no Groq key: using offline transcription)", file=sys.stderr)
+     targets = []
+     if a.batch:
+         targets = sorted(Path(a.batch).glob("*.mp4"))
+diff --git a/plugins/vibe-editing/skills/edit/scripts/vibe_music.py b/plugins/vibe-editing/skills/edit/scripts/vibe_music.py
+index 712c90b..6c404be 100644
+--- a/plugins/vibe-editing/skills/edit/scripts/vibe_music.py
++++ b/plugins/vibe-editing/skills/edit/scripts/vibe_music.py
+@@ -44,7 +44,7 @@ def _acq_load_keys():
+             return
+ _acq_load_keys()
+ # ── end keys ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/guest_panel_render.py b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/guest_panel_render.py
+index a2e9b40..152c851 100644
+--- a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/guest_panel_render.py
++++ b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/guest_panel_render.py
+@@ -26,7 +26,7 @@ Usage:
+       --roi "0.05 0.00 0.55 0.60" [--cut-frames f1,f2] [--panel-w 2160 --panel-h 1920]
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/make_splitscreen.py b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/make_splitscreen.py
+index c17e27d..b7ccf32 100644
+--- a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/make_splitscreen.py
++++ b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/make_splitscreen.py
+@@ -21,7 +21,7 @@ Usage:
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/qa_reframe_v2.py b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/qa_reframe_v2.py
+index f7231f5..c535e92 100644
+--- a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/qa_reframe_v2.py
++++ b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/qa_reframe_v2.py
+@@ -32,7 +32,7 @@ SCENE-SPLIT (--scene-split):
+   and trim ~2 frames off each INTERNAL seam — a stray transition frame at a seam reframes as a flash.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_h2v.py b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_h2v.py
+index a0c57ce..c4cd3d9 100644
+--- a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_h2v.py
++++ b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_h2v.py
+@@ -6,7 +6,7 @@ Reframe horizontal 16:9 source → vertical 9:16 with face-tracked X + Y-locked
+ - Target nose position in output is configurable (default centered at 540, 719 in 1080x1920 ref)
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_yunet.py b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_yunet.py
+index ec41abf..0e600bb 100644
+--- a/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_yunet.py
++++ b/plugins/vibe-editing/skills/horizontal-to-vertical/scripts/reframe_yunet.py
+@@ -5,7 +5,7 @@ bearded/cap/busy-background sets). Per-frame nose landmark -> median-filter -> m
+ -> crop pinned so the NOSE sits at frame center, Y full-height (zoom 1.0), Lanczos resize to 2160x3840.
+ Usage: reframe_yunet.py INPUT OUTPUT [--zoom 1.0] [--smooth 41] [--model /tmp/yunet.onnx]"""
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/listicle-short/scripts/build_short.py b/plugins/vibe-editing/skills/listicle-short/scripts/build_short.py
+index c8c9f45..b9523b8 100644
+--- a/plugins/vibe-editing/skills/listicle-short/scripts/build_short.py
++++ b/plugins/vibe-editing/skills/listicle-short/scripts/build_short.py
+@@ -34,7 +34,7 @@ def _acq_load_keys():
+             return
+ _acq_load_keys()
+ # ── end keys ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/listicle-short/scripts/cta_overlay.py b/plugins/vibe-editing/skills/listicle-short/scripts/cta_overlay.py
+index b370349..96288fc 100755
+--- a/plugins/vibe-editing/skills/listicle-short/scripts/cta_overlay.py
++++ b/plugins/vibe-editing/skills/listicle-short/scripts/cta_overlay.py
+@@ -28,7 +28,7 @@ Usage:
+    a separate, explicitly-approved step (delivery-workflow/deliver.py --approved).
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/listicle-short/scripts/ingest.py b/plugins/vibe-editing/skills/listicle-short/scripts/ingest.py
+index de2ff07..7d02fb8 100644
+--- a/plugins/vibe-editing/skills/listicle-short/scripts/ingest.py
++++ b/plugins/vibe-editing/skills/listicle-short/scripts/ingest.py
+@@ -27,7 +27,7 @@ def _acq_load_keys():
+             return
+ _acq_load_keys()
+ # ── end keys ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/promo/templates/glass/assemble.py b/plugins/vibe-editing/skills/promo/templates/glass/assemble.py
+index a364af6..bc2db12 100644
+--- a/plugins/vibe-editing/skills/promo/templates/glass/assemble.py
++++ b/plugins/vibe-editing/skills/promo/templates/glass/assemble.py
+@@ -26,7 +26,7 @@ This is brand-agnostic: the cards/curve carry the brand (Remotion constants.ts);
+ this script only handles footage + music + SFX + the stitch.
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/render/pipelines/portrait.json b/plugins/vibe-editing/skills/render/pipelines/portrait.json
+new file mode 100644
+index 0000000..93c7c0d
+--- /dev/null
++++ b/plugins/vibe-editing/skills/render/pipelines/portrait.json
+@@ -0,0 +1,5 @@
++{
++  "name": "portrait",
++  "description": "Talking-head footage that is already vertical, so there is no face-tracking crop. Set grade.filter to scale=1080:1920:flags=lanczos,setsar=1.",
++  "stages": ["cut", "grade", "captions", "mix", "leadfix"]
++}
+diff --git a/plugins/vibe-editing/skills/render/stages/captions.py b/plugins/vibe-editing/skills/render/stages/captions.py
+index de800cc..12cd407 100644
+--- a/plugins/vibe-editing/skills/render/stages/captions.py
++++ b/plugins/vibe-editing/skills/render/stages/captions.py
+@@ -31,7 +31,7 @@ split clip with mis-placed captions. (It was a manual step and got missed — no
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/render/stages/cut.py b/plugins/vibe-editing/skills/render/stages/cut.py
+index 803f313..9dc02f1 100644
+--- a/plugins/vibe-editing/skills/render/stages/cut.py
++++ b/plugins/vibe-editing/skills/render/stages/cut.py
+@@ -17,7 +17,7 @@ Config (manifest.stages.cut):
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+@@ -50,7 +50,7 @@ from _util import run as ff, resolve_path, ffprobe_fps
+ 
+ import os as _os, sys as _sys
+ try:
+-    _SHARED = _VIBE_SHARED
++    _SHARED = VIBE_SHARED
+     if _SHARED not in _sys.path:
+         _sys.path.insert(0, _SHARED)
+     import snap_silence as _snap
+diff --git a/plugins/vibe-editing/skills/render/stages/mix.py b/plugins/vibe-editing/skills/render/stages/mix.py
+index dcca13c..be5b617 100644
+--- a/plugins/vibe-editing/skills/render/stages/mix.py
++++ b/plugins/vibe-editing/skills/render/stages/mix.py
+@@ -16,7 +16,7 @@ from pathlib import Path
+ 
+ from _util import run as ff, resolve_path
+ 
+-VERSION = "1.1.0"  # 1.1.0: music=null/"" → voice-only (no bed)
++VERSION = "1.1.1"  # 1.1.0: music=null/"" → voice-only (no bed)
+ 
+ 
+ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
+@@ -32,7 +32,7 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
+                    f"alimiter=limit={limiter}:level=disabled",
+             "-map", "0:v", "-map", "0:a",
+             "-c:v", "h264_videotoolbox", "-b:v", "14M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
+-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
++            "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
+         return {"out": str(out_path), "meta": {
+             "music": None, "voice_lufs": voice_lufs, "limiter": limiter,
+             "fps": upstream_meta.get("fps"),
+@@ -59,7 +59,7 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
+         "-filter_complex", fc,
+         "-map", "0:v", "-map", "[a]",
+         "-c:v", "h264_videotoolbox", "-b:v", "14M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
+-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
++        "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
+ 
+     return {"out": str(out_path), "meta": {
+         "music": str(music),
+diff --git a/plugins/vibe-editing/skills/render/stages/reframe.py b/plugins/vibe-editing/skills/render/stages/reframe.py
+index 4e9f9b5..805db39 100644
+--- a/plugins/vibe-editing/skills/render/stages/reframe.py
++++ b/plugins/vibe-editing/skills/render/stages/reframe.py
+@@ -49,7 +49,7 @@ Config (manifest.stages.reframe):
+ from __future__ import annotations
+ 
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
+diff --git a/plugins/vibe-editing/skills/render/stages/remotion_render.py b/plugins/vibe-editing/skills/render/stages/remotion_render.py
+index 11952f3..8d70662 100644
+--- a/plugins/vibe-editing/skills/render/stages/remotion_render.py
++++ b/plugins/vibe-editing/skills/render/stages/remotion_render.py
+@@ -18,7 +18,7 @@ cached mp4 through _shared/fast_encode.py encoder_args() (VideoToolbox HW H.264
+ Brand standing rule: never hand-write -c:v libx264).
+ """
+ # ── vibe-editing portable path bootstrap (auto-inserted) ──
+-import os as _os, sys as _sys
++import os as _os, sys as _sys, pathlib as _pl
+ def _acq_root():
+     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
+     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):

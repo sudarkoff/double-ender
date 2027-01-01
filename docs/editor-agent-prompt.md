@@ -72,11 +72,17 @@ Then check your work by eye and ear at the start, middle and end. Lips should ma
 
 **4. Transcribe.** Transcribe each `mic` file separately, so that you always know who is speaking. Merge the results by shared time.
 
+Use Whisper on this computer. On a Mac with Apple silicon, the double-ender repository has a copy that the short clips use too. Run `bash skills/edit-short/scripts/setup.sh --transcribe-only --check` in the repository's folder. If it's missing, ask me before you run it without `--check`, because it downloads about 3.5 GB. Then, for each person: `python3 skills/edit-short/scripts/short.py transcribe mic.wav words.json`. Add `--language` if we don't speak English. Its times can be off by half a second, so check the sound itself before you cut.
+
 **5. Edit.** Follow `podcast.md`. When you make a cut, cut every track at the same shared time. Remove anything that someone asked to leave out, and list those cuts for me. Never change the meaning of what a person said, and never generate or clone anyone's voice or face.
 
 **6. Clean up the sound.** Treat each person separately, then balance them against each other. Go easy on the noise removal. Aim for −16 LUFS with a true peak of −1 dBTP unless `podcast.md` says otherwise.
 
 **7. Report.** Send me the files and a short note with the length, the cuts that I should check, anything missing or damaged, and anything that you weren't sure about.
+
+## Short clips
+
+If I want vertical clips with captions, and this is a Mac with Apple silicon, use `skills/edit-short/SKILL.md` in the double-ender repository. It uses the same Whisper as step 4, and also downloads an editing kit and needs `ffmpeg-full` from Homebrew. Ask me before you install anything. Run its commands from the repository's folder, and keep the clips in the working folder.
 
 ## If a recording is missing or damaged
 

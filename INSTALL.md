@@ -112,15 +112,34 @@ If they want that, read `editor-prompt.md`, which setup made in this folder. It'
 
 It needs `ffmpeg` and plenty of disk space, about 6 GB for an hour with one guest and several times that while you work.
 
-## 9. Offer to set up podcast hosting
+**Transcripts** come from Whisper, a speech model that runs on their computer, so nothing is uploaded. On a Mac with Apple silicon, install the copy that the shorts in step 9 use too, so that it's downloaded only once. Tell them that it's about 3.5 GB to download and 4.1 GB on disk, and get a yes:
+
+```bash
+bash skills/edit-short/scripts/setup.sh --transcribe-only
+```
+
+On another computer, ask before you install any other version of Whisper, and say how big it is.
+
+## 9. Offer to make shorts
+
+This is optional too. Vertical clips with captions, for YouTube Shorts, Reels and TikTok, come from [skills/edit-short](skills/edit-short/SKILL.md). Everything runs on their computer.
+
+It works only on a Mac with Apple silicon, so don't offer it on another computer. Say what it takes before they decide:
+
+- **With Whisper from step 8 already there:** the editing kit, which is under 0.1 GB, and `ffmpeg-full` from Homebrew.
+- **Without it:** Whisper as well, about 3.5 GB to download.
+
+If they want it now, read `skills/edit-short/SKILL.md` and follow "Before the first short". If not, tell them that they can ask for it later.
+
+## 10. Offer to set up podcast hosting
 
 This is optional too. Ask whether they want a place to publish the finished episodes. If they already have a podcast host, they don't need it.
 
 [one-prompt-podcast](https://github.com/sudarkoff/one-prompt-podcast) is a companion project. It puts a podcast website and an RSS feed on the same Cloudflare account, and you publish the episodes. It hosts audio only, so the video of an episode has to go somewhere else, such as YouTube.
 
-If they want it now, finish step 10 first. Then clone it into a folder of its own, next to this one, and follow its `INSTALL.md` from the start. Its rules apply there, and every yes has to be asked for again. If they don't have a finished episode or artwork yet, they can come back to it later.
+If they want it now, finish step 11 first. Then clone it into a folder of its own, next to this one, and follow its `INSTALL.md` from the start. Its rules apply there, and every yes has to be asked for again. If they don't have a finished episode or artwork yet, they can come back to it later.
 
-## 10. Wrap up
+## 11. Wrap up
 
 Tell them:
 
