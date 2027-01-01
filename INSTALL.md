@@ -24,7 +24,7 @@ Work through the steps in order. Tell them in a few words what each step did, an
 ## 2. Ask two questions
 
 1. The address for the recorder, such as `record.example.com`. The domain has to be on Cloudflare already, and nothing else may use that address.
-2. The email address they will sign in with. Nobody else can sign in as the host. Guests don't sign in: each one gets a private link.
+2. The email address they will sign in with. Nobody else can sign in as a host until they add more addresses, which [the README](README.md#set-it-up) explains. Guests don't sign in: each one gets a private link.
 
 ## 3. Get the code
 
