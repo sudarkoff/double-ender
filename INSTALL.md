@@ -112,7 +112,15 @@ If they want that, read `editor-prompt.md`, which setup made in this folder. It'
 
 It needs `ffmpeg` and plenty of disk space, about 6 GB for an hour with one guest and several times that while you work.
 
-## 9. Wrap up
+## 9. Offer to set up podcast hosting
+
+This is optional too. Ask whether they want a place to publish the finished episodes. If they already have a podcast host, they don't need it.
+
+[one-prompt-podcast](https://github.com/sudarkoff/one-prompt-podcast) is a companion project. It puts a podcast website and an RSS feed on the same Cloudflare account, and you publish the episodes. It hosts audio only, so the video of an episode has to go somewhere else, such as YouTube.
+
+If they want it now, finish step 10 first. Then clone it into a folder of its own, next to this one, and follow its `INSTALL.md` from the start. Its rules apply there, and every yes has to be asked for again. If they don't have a finished episode or artwork yet, they can come back to it later.
+
+## 10. Wrap up
 
 Tell them:
 
