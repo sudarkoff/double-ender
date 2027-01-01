@@ -17,6 +17,7 @@ export default defineConfig({
                 REALTIME_API_TOKEN: 'api-token',
                 BACKUP_ACCESS_KEY_ID: 'backup-key',
                 BACKUP_SECRET_ACCESS_KEY: 'backup-secret',
+                BACKUP_BUCKET: 'my-backups',
               },
             },
           }),

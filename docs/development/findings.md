@@ -37,4 +37,4 @@ These are automated 15 to 30-second recordings against a local Worker. No real c
 
 ## Still to measure
 
-Real camera bitrate and frame rate, sync over 60 minutes, Windows, Edge, two channels from the Vocaster, and importing into Resolve.
+Sync over 60 minutes, two computers far apart, Windows, and importing into Resolve.

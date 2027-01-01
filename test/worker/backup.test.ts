@@ -40,7 +40,7 @@ test('a backup starts with the take and stops with it', async () => {
     max_seconds: 21_600,
     realtimekit_bucket_config: { enabled: false },
     storage_config: {
-      type: 'cloudflare', account_id: 'account', bucket: 'double-ender-backups',
+      type: 'cloudflare', account_id: 'account', bucket: 'my-backups',
       access_key: 'backup-key', secret: 'backup-secret', path: `call/${sessionId}`,
     },
   })

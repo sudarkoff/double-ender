@@ -1,14 +1,17 @@
 {
   "name": "double-ender",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
+  "engines": { "node": ">=22.18" },
   "type": "module",
   "scripts": {
     "test": "npm run build -- --logLevel warn && vitest run",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
     "build": "vite build",
     "dev": "npm run build && wrangler dev",
+    "setup": "node tools/setup.ts",
+    "deploy": "node tools/setup.ts --update",
     "e2e": "playwright test"
   },
   "devDependencies": {
