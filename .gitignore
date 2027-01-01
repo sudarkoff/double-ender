@@ -2,6 +2,9 @@ node_modules/
 dist/
 .wrangler/
 .dev.vars
+.env*
+wrangler.deploy*.json
+/editor-prompt*.md
 takes/
 test-results/
 .superpowers/

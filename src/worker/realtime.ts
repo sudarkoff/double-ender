@@ -4,7 +4,7 @@ const TIMEOUT_MS = 10_000
 const PRESET = 'speaker'
 /** Longer than any take should be, so that a forgotten backup can't cost much. */
 export const MAX_BACKUP_S = 6 * 3600
-const BACKUP_BUCKET = 'double-ender-backups'
+const DEFAULT_BACKUP_BUCKET = 'double-ender-backups'
 
 /** Where a session's backups are in their bucket. */
 export const backupFolder = (sessionId: string) => `call/${sessionId}`
@@ -25,12 +25,14 @@ export class Realtime {
   readonly #app: string
   readonly #token: string
   readonly #backupKey: { access_key: string; secret: string } | null
+  readonly #backupBucket: string
 
-  private constructor(account: string, app: string, token: string, backupKey: { access_key: string; secret: string } | null) {
+  private constructor(account: string, app: string, token: string, backupKey: { access_key: string; secret: string } | null, backupBucket: string) {
     this.#account = account
     this.#app = app
     this.#token = token
     this.#backupKey = backupKey
+    this.#backupBucket = backupBucket
   }
 
   /** Null when the live call isn't set up. Recording works without it. */
@@ -38,7 +40,7 @@ export class Realtime {
     const { CF_ACCOUNT_ID, REALTIME_APP_ID, REALTIME_API_TOKEN, BACKUP_ACCESS_KEY_ID, BACKUP_SECRET_ACCESS_KEY } = env
     if (!CF_ACCOUNT_ID || !REALTIME_APP_ID || !REALTIME_API_TOKEN) return null
     const key = BACKUP_ACCESS_KEY_ID && BACKUP_SECRET_ACCESS_KEY ? { access_key: BACKUP_ACCESS_KEY_ID, secret: BACKUP_SECRET_ACCESS_KEY } : null
-    return new Realtime(CF_ACCOUNT_ID, REALTIME_APP_ID, REALTIME_API_TOKEN, key)
+    return new Realtime(CF_ACCOUNT_ID, REALTIME_APP_ID, REALTIME_API_TOKEN, key, env.BACKUP_BUCKET ?? DEFAULT_BACKUP_BUCKET)
   }
 
   get canBackUp(): boolean {
@@ -76,7 +78,7 @@ export class Realtime {
       max_seconds: MAX_BACKUP_S,
       // No second copy with Cloudflare.
       realtimekit_bucket_config: { enabled: false },
-      storage_config: { type: 'cloudflare', account_id: this.#account, bucket: BACKUP_BUCKET, ...this.#backupKey, path: backupFolder(sessionId) },
+      storage_config: { type: 'cloudflare', account_id: this.#account, bucket: this.#backupBucket, ...this.#backupKey, path: backupFolder(sessionId) },
     })
     return id
   }
