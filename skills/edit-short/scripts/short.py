@@ -134,6 +134,12 @@ def db(x):
     return 20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-6) if len(x) else -120.0
 
 
+def speech_level(x):
+    """The loudness of the voice, in dB: what the loudest tenth of the recording reaches."""
+    n = int(RATE * 0.02)
+    return float(np.percentile([db(x[i:i + n]) for i in range(0, len(x) - n + 1, n)], 90))
+
+
 def project(folder):
     folder = Path(folder).resolve()
     return folder, load(folder / "manifest.json"), folder / "10_WORK"
@@ -547,27 +553,23 @@ def cmd_captions(a):
     if not words:
         sys.exit("There are no words in this cut.")
 
-    # Whisper's times drift from the real sound. Measure by how much after each pause, and shift.
+    # Whisper often starts the first word after a pause inside the pause, or before it. Move it to where the voice comes back.
     length = probe(cut)["seconds"]
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(cut), "-vn", "-af", f"silencedetect=n={a.quiet}dB:d=0.12", "-f", "null", "-"],
+    quiet = a.quiet if a.quiet is not None else speech_level(audio(cut)) - 14
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(cut), "-vn", "-af", f"silencedetect=n={quiet}dB:d=0.12", "-f", "null", "-"],
                        capture_output=True, text=True).stderr
     gaps = list(zip(map(float, re.findall(r"silence_start: (-?[\d.]+)", r)), map(float, re.findall(r"silence_end: ([\d.]+)", r))))
-    offs = []
-    for g0, g1 in gaps:
-        if g1 - g0 >= 0.25:
-            near = min((w["start"] for w in words), key=lambda s: abs(s - g1))
-            if abs(near - g1) < 0.45:
-                offs.append(g1 - near)
-    shift = statistics.median(offs) if offs else 0.0
-    shift = shift if abs(shift) > 0.04 else 0.0
+    moved = 0
     for i, w in enumerate(words):
-        if i:
-            w["start"] += shift
-        w["end"] = min(w["end"] + shift, length - 0.02)
+        # A word that starts a sentence is more likely to belong after the pause.
+        slack = 0.25 if i and words[i - 1]["word"].endswith((".", "?", "!")) else 0.15
         for g0, g1 in gaps:
-            if g0 - 0.02 <= w["start"] < g1:
+            # In the pause, or so little before it that the word can't have been said yet.
+            before, after = g0 - w["start"], w["end"] - g1
+            if g0 - 0.02 <= w["start"] < g1 or (0 < before <= 0.35 and after > -0.1 and before < max(after, 0) + slack):
+                moved += g1 - w["start"] > 0.04
                 w["start"] = g1
-        w["end"] = max(w["end"], w["start"] + 0.08)
+        w["end"] = min(max(w["end"], w["start"] + 0.08), length - 0.02)
     for x, y in zip(words, words[1:]):
         y["start"] = max(y["start"], x["start"] + 0.06)
         x["end"] = min(x["end"], y["start"])
@@ -606,7 +608,7 @@ def cmd_captions(a):
             style.setdefault(str(i), {})["c"] = "guest"
     save(work / "director.json", {"words_sha256": hashlib.sha256(normal.read_bytes()).hexdigest(), "words": style, "voice_spans": []})
     save(work / "captions_from.json", {"cut": cut.name, "plan": digest(plan_file)})
-    print(f"Caption times moved by {shift:+.2f}s (measured at {len(offs)} pauses).")
+    print(f"{moved} words moved to the end of the pause before them ({len(gaps)} pauses, quiet below {quiet:.0f} dB).")
     print("Each line starts with the number of its first caption word. *word* stands out.")
     line = []
     for i, t in enumerate(shown):
@@ -762,7 +764,7 @@ def main():
     c = add("cut", cmd_cut, "Make the cut from cuts.json and number its words")
     c.add_argument("folder")
     c = add("captions", cmd_captions, "Time and style the captions from captions.json")
-    c.add_argument("folder"); c.add_argument("--quiet", type=float, default=-37, help="dB below which nobody is speaking")
+    c.add_argument("folder"); c.add_argument("--quiet", type=float, help="dB below which nobody is speaking (default: 14 dB under the voice)")
     c = add("render", cmd_render, "Make the finished file")
     c.add_argument("folder"); c.add_argument("--new-version", action="store_true", help="keep the old file and make the next version")
     c = add("check", cmd_check, "Check the finished file and make the pictures to look at")
