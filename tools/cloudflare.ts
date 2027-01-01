@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 
 type Row = Record<string, any>
 
@@ -261,6 +262,22 @@ export function deployConfig(project: string, { account, domain, name }: { accou
     vars: { ...config.vars, BACKUP_BUCKET: `${name}-backups` },
     r2_buckets: config.r2_buckets.map((b: Row) => ({ ...b, bucket_name: b.bucket_name.replace(/^double-ender/, name) })),
   }
+}
+
+/** The prompt for the person's podcast editor agent, with this install's details. */
+export function editorPrompt(template: string, { name, folder, takes }: { name: string; folder: string; takes: string }): string {
+  let prompt = template.slice(template.indexOf('\n---\n') + 5).trimStart()
+  for (const [start, value] of [
+    ['- double-ender code: ', folder],
+    ['- Recordings bucket (Cloudflare R2, read-only): ', `${name}-recordings`],
+    ['- Backup bucket (read-only): ', `${name}-backups. The key below can’t read it. Ask me if you need it.`],
+    ['- Credentials: ', `${join(folder, takes)}, for \`node --env-file\`. Don’t print it.`],
+  ] as const) {
+    const from = prompt.indexOf(start)
+    if (from < 0) throw new Error(`The editor prompt has no line “${start}”.`)
+    prompt = prompt.slice(0, from) + start + value + prompt.slice(prompt.indexOf('\n', from))
+  }
+  return prompt
 }
 
 /** Sends and gets sound and picture, and can do nothing else. Simulcast keeps the call from competing with the uploads. */

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { Writable } from 'node:stream'
 import { parseArgs } from 'node:util'
-import { Cloudflare, deployConfig, PERMISSIONS, prepare, TOKEN_LINK } from './cloudflare.ts'
+import { Cloudflare, deployConfig, editorPrompt, PERMISSIONS, prepare, TOKEN_LINK } from './cloudflare.ts'
 
 const HELP = `Puts double-ender on your own Cloudflare account.
 
@@ -22,7 +22,7 @@ const DEFAULT_NAME = 'double-ender'
 /** Each install has its own files. */
 const filesOf = (name: string) => {
   const suffix = name === DEFAULT_NAME ? '' : `-${name}`
-  return { config: `wrangler.deploy${suffix}.json`, takes: `.env.takes${suffix}` }
+  return { config: `wrangler.deploy${suffix}.json`, takes: `.env.takes${suffix}`, prompt: `editor-prompt${suffix}.md` }
 }
 const SECRETS = '.env.setup-secrets.json'
 
@@ -104,7 +104,7 @@ Let it use your domain, and have it expire tomorrow. You won’t need it again.
 
   if (!(await build())) fail('The build failed, and nothing was made on Cloudflare.')
   console.log('Setting up your Cloudflare account...')
-  const { config, takes } = filesOf(options.name)
+  const { config, takes, prompt } = filesOf(options.name)
   // Ctrl+C reaches wrangler too. This program stays to take back the new keys.
   let isStopped = false
   const stop = () => void (isStopped = true)
@@ -123,6 +123,8 @@ Let it use your domain, and have it expire tomorrow. You won’t need it again.
   if (ready.takes)
     writeFileSync(takes, Object.entries(ready.takes).map(([name, value]) => `${name}=${value}\n`).join(''), { mode: 0o600 })
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.off(signal, stop)
+  // The person fills in the rest, so a second run leaves it alone.
+  if (!existsSync(prompt)) writeFileSync(prompt, editorPrompt(readFileSync('docs/editor-agent-prompt.md', 'utf8'), { name: options.name, folder: process.cwd(), takes }))
 
   console.log('Waiting for the address to work...')
   const works = await isUp(domain)
@@ -133,6 +135,7 @@ Cloudflare emails you a code to sign in.
 
 Your agent can download the recordings with the key in ${takes}. That key can only read them:
   node --env-file=${takes} tools/fetch-take
+To make your agent your podcast editor, fill in the rest of ${prompt} and give it to your agent.
 
 Now delete the setup token: https://dash.cloudflare.com/?to=/:account/api-tokens`)
 }

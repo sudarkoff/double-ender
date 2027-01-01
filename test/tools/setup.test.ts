@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, test } from 'vitest'
-import { Cloudflare, deployConfig, prepare } from '../../tools/cloudflare.ts'
+import { Cloudflare, deployConfig, editorPrompt, prepare } from '../../tools/cloudflare.ts'
 import { startCloudflare } from './cloudflare.ts'
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -127,6 +128,16 @@ test('a failure halfway takes back its own keys', async () => {
   }) as typeof api.request
   await expect(prepare(api, WANTED)).rejects.toThrow('down')
   expect(fake.state.tokens).toEqual([])
+})
+
+test('the editor’s prompt is filled in with what setup knows, and leaves the rest to the person', () => {
+  const prompt = editorPrompt(readFileSync('docs/editor-agent-prompt.md', 'utf8'), { name: 'try-out', folder: '/code/double-ender', takes: '.env.takes-try-out' })
+  expect(prompt).toMatch(/^You are the editor of my podcast, \[podcast name\]/)
+  expect(prompt).toContain('- double-ender code: /code/double-ender\n')
+  expect(prompt).toContain('- Recordings bucket (Cloudflare R2, read-only): try-out-recordings\n')
+  expect(prompt).toContain('- Backup bucket (read-only): try-out-backups. The key below can’t read it. Ask me if you need it.\n')
+  expect(prompt).toContain('- Credentials: /code/double-ender/.env.takes-try-out, for `node --env-file`. Don’t print it.\n')
+  expect(prompt).toContain('- Working folder: [')
 })
 
 test('the deploy uses the project’s own settings with the new names', () => {

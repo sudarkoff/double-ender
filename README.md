@@ -114,7 +114,7 @@ Without the last five settings it still records, and people have to see and hear
 ## Ready to copy and paste
 
 - [Guest invitation](docs/guest-invite.md): what your guests need and what to expect.
-- [Podcast editor prompt](docs/editor-agent-prompt.md): turns your AI agent into the editor for your show.
+- [Podcast editor prompt](docs/editor-agent-prompt.md): turns your AI agent into the editor for your show. Setup saves a copy as `editor-prompt.md`, with your install's details filled in.
 
 ## Help and problems
 
