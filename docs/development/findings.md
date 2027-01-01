@@ -35,6 +35,12 @@ These are automated 15 to 30-second recordings against a local Worker. No real c
 
 **The clock may pause during sleep on a Mac.** `performance.now()` might stop while the computer sleeps, which would hide the gap and shift later times. The recorder now compares it with the wall clock. This was not tested on a sleeping Mac.
 
+## 2026-12-31: Safari 27.2 on a Mac, a real camera and microphone, 9 minutes
+
+- All pieces arrived. 16,508 frames at 1080p, where a perfect 30 fps would give 16,516.
+- No drift: the sound in the cam file stayed 44 to 45 ms after the mic file's from start to end.
+- **Safari stamps the key frame that starts a piece about 20 ms early.** It shows as a gap of about 62 ms roughly every 4 seconds, with no frame lost. Converting to a constant 30 fps may then repeat one frame and drop another.
+
 ## Still to measure
 
 Sync over 60 minutes, two computers far apart, Windows, and importing into Resolve.
