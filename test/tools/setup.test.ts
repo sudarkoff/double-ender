@@ -88,6 +88,8 @@ test.each([
   ['an address that is in use elsewhere', { dns: [{ name: 'record.example.com', type: 'A' }] }, WANTED, 'already in use'],
   ['a missing permission', { fail: { 'GET /access/apps': { code: 10000, message: 'Authentication error' } } }, WANTED, 'Access: Apps and Policies'],
   ['R2 that isn’t turned on', { fail: { 'GET /r2/buckets/double-ender-recordings': { code: 10042, message: 'Please enable R2' } } }, WANTED, 'Turn on R2'],
+  ['an account without Zero Trust', { organization: null }, WANTED, 'Set up Zero Trust'],
+  ['another Worker with that name', { secrets: [], bindings: ['DB'] }, WANTED, 'already have a Worker called double-ender'],
   ['a sign-in that would also lock out guests', { accessApps: [{ name: 'All', domain: '*.example.com' }] }, WANTED, 'guests'],
 ])('%s stops it before anything is made', async (_, over, wanted, message) => {
   await expect(setUp(over, wanted)).rejects.toThrow(message)
@@ -98,6 +100,19 @@ test('keys from a run that failed are taken back', async () => {
   const { undo } = await setUp()
   await undo()
   expect(fake.state.tokens).toEqual([])
+})
+
+test('keys that reached the Worker before its deploy failed are taken back too, so the next run makes new ones', async () => {
+  const { secrets, undo } = await setUp()
+  fake.state.secrets = Object.keys(secrets)
+  await undo()
+  const again = await prepare(new Cloudflare('setup-token', fake.url), WANTED)
+  expect(Object.keys(again.secrets)).toEqual(Object.keys(secrets))
+})
+
+test('a bucket that couldn’t get its 90-day rule isn’t left behind', async () => {
+  await expect(setUp({ fail: { 'PUT /r2/buckets/double-ender-recordings/lifecycle': { code: 1, message: 'down' } } })).rejects.toThrow('down')
+  expect(fake.state.buckets).toEqual({})
 })
 
 test('a failure halfway takes back its own keys', async () => {

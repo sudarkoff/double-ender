@@ -7,7 +7,7 @@ export interface Request { method: string; path: string; body: any }
 /** A tiny stand-in for Cloudflare's API, with one account `acc` that has the domain example.com. */
 export async function startCloudflare(over: Partial<State> = {}) {
   const state: State = {
-    buckets: {}, apps: [], presets: [], organization: null, providers: [], accessApps: [], secrets: null, tokens: [], domains: [], dns: [], fail: {}, ...over,
+    buckets: {}, apps: [], presets: [], organization: { auth_domain: 'team.cloudflareaccess.com' }, providers: [], accessApps: [], secrets: null, bindings: ['SESSIONS', 'LIBRARY'], tokens: [], domains: [], dns: [], fail: {}, ...over,
   }
   const requests: Request[] = []
   const server = createServer(async (req, res) => {
@@ -37,18 +37,23 @@ export async function startCloudflare(over: Partial<State> = {}) {
     if (bucket) {
       const rules = state.buckets[bucket[1]!]
       if (!rules) return missing()
+      if (method === 'DELETE') return delete state.buckets[bucket[1]!], send({})
       if (method === 'PUT') state.buckets[bucket[1]!] = body.rules
       return send(bucket[2] ? { rules } : { name: bucket[1] })
     }
     if (path === '/realtime/kit/apps') return method === 'POST' ? (state.apps.push({ id: 'app-1', ...body }), send({ app: state.apps.at(-1) })) : send(state.apps)
     if (path === '/realtime/kit/app-1/presets') return method === 'POST' ? add(state.presets, body) : send(state.presets)
-    if (path === '/access/organizations') {
-      if (method === 'POST') state.organization = { auth_domain: 'team.cloudflareaccess.com', ...body }
-      return state.organization ? send(state.organization) : missing()
-    }
+    if (path.startsWith('/access/') && !state.organization) return send({ code: 9999, message: 'access.api.error.not_enabled' }, 403)
+    if (path === '/access/organizations') return send(state.organization)
     if (path === '/access/identity_providers') return method === 'POST' ? add(state.providers, { id: 'otp', ...body }) : send(state.providers)
     if (path === '/access/apps') return method === 'POST' ? add(state.accessApps, { id: 'a', aud: 'audience', ...body }) : send(state.accessApps)
     if (/^\/workers\/scripts\/[^/]+\/secrets$/.test(path)) return state.secrets ? send(state.secrets.map((name) => ({ name }))) : missing()
+    const secret = /^\/workers\/scripts\/[^/]+\/secrets\/(.+)$/.exec(path)
+    if (secret && method === 'DELETE') {
+      if (!state.secrets?.includes(secret[1]!)) return missing()
+      return (state.secrets = state.secrets.filter((s) => s !== secret[1])), send({})
+    }
+    if (/^\/workers\/scripts\/[^/]+\/settings$/.test(path)) return send({ bindings: state.bindings.map((name) => ({ name, type: 'durable_object_namespace' })) })
     if (path === '/tokens/permission_groups')
       return send(['Realtime Write', 'Workers R2 Storage Bucket Item Write', 'Workers R2 Storage Bucket Item Read'].map((name) => ({ id: `id of ${name}`, name })))
     if (path === '/tokens') return add(state.tokens, { ...body, id: `token-${state.tokens.length + 1}`, value: `value-${state.tokens.length + 1}` })
@@ -68,6 +73,8 @@ interface State {
   accessApps: Row[]
   /** Null while there is no such Worker. */
   secrets: string[] | null
+  /** The names of that Worker's Durable Objects. */
+  bindings: string[]
   tokens: Row[]
   domains: Row[]
   dns: Row[]

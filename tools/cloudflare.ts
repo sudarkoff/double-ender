@@ -75,6 +75,8 @@ export interface Prepared {
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+const KEYS = ['REALTIME_API_TOKEN', 'BACKUP_ACCESS_KEY_ID', 'BACKUP_SECRET_ACCESS_KEY']
+const NO_ZERO_TRUST = 'Set up Zero Trust for your account first, at https://one.dash.cloudflare.com. Its free plan is enough, though Cloudflare may ask for a payment method. Then run this again.'
 const RULE = {
   id: 'delete-after-90-days',
   enabled: true,
@@ -91,6 +93,7 @@ export async function prepare(api: Cloudflare, { domain, email, name, hasTakesKe
       return await request
     } catch (error) {
       if (!(error instanceof CloudflareError)) throw error
+      if (error.message.includes('access.api.error.not_enabled')) throw new Error(NO_ZERO_TRUST)
       if (error.codes.includes(10042)) throw new Error('Turn on R2 for your account first, at https://dash.cloudflare.com/?to=/:account/r2. Then run this again.')
       if ([401, 403].includes(error.status)) throw new Error(`The token isn’t allowed to do this. Check its permission “${permission}”.\n${error.message}`)
       throw error
@@ -120,15 +123,23 @@ export async function prepare(api: Cloudflare, { domain, email, name, hasTakesKe
   for (const bucket of buckets) found.push(await need('Workers R2 Storage', orNull(api.request('GET', `${base}/r2/buckets/${bucket}`))))
   const realtime = `${base}/realtime/kit`
   const oldApp = (await need('Realtime', api.request<Row[]>('GET', `${realtime}/apps?per_page=100`))).find((a) => a.name === name)
+  const organization = 'Access: Organizations, Identity Providers, and Groups'
+  const team = await need(organization, orNull(api.request('GET', `${base}/access/organizations`)))
+  if (!team?.auth_domain) throw new Error(NO_ZERO_TRUST)
   const signIns = await need('Access: Apps and Policies', api.request<Row[]>('GET', `${base}/access/apps?per_page=1000`))
   const hostPages = `${domain}/host`
   const oldSignIn = signIns.find((a) => a.domain === hostPages)
   const tooWide = signIns.find((a) => [a.domain, ...(a.self_hosted_domains ?? [])].some((d) => covers(d, domain)))
   if (tooWide) throw new Error(`The Access application “${tooWide.name}” covers all of ${domain}, so guests couldn’t open their links. Pick another address, or change that application.`)
-  const organization = 'Access: Organizations, Identity Providers, and Groups'
-  const oldTeam = await need(organization, orNull(api.request('GET', `${base}/access/organizations`)))
-  const providers = oldTeam ? await need(organization, api.request<Row[]>('GET', `${base}/access/identity_providers`)) : []
-  const secretNames = ((await need('Workers Scripts', orNull(api.request<Row[]>('GET', `${base}/workers/scripts/${name}/secrets`)))) ?? []).map((s) => s.name)
+  const providers = await need(organization, api.request<Row[]>('GET', `${base}/access/identity_providers`))
+  const script = `${base}/workers/scripts/${name}`
+  const oldSecrets = await need('Workers Scripts', orNull(api.request<Row[]>('GET', `${script}/secrets`)))
+  if (oldSecrets) {
+    const { bindings = [] } = await need('Workers Scripts', api.request('GET', `${script}/settings`))
+    if (!['SESSIONS', 'LIBRARY'].every((n) => bindings.some((b: Row) => b.name === n)))
+      throw new Error(`You already have a Worker called ${name}, and it isn’t double-ender. Pick another name with --name.`)
+  }
+  const secretNames = (oldSecrets ?? []).map((s) => s.name)
   const groups = await need('Account API Tokens', api.request<Row[]>('GET', `${base}/tokens/permission_groups`))
   const group = (...names: string[]) => {
     const match = names.map((n) => groups.find((g) => g.name === n)).find(Boolean)
@@ -143,7 +154,13 @@ export async function prepare(api: Cloudflare, { domain, email, name, hasTakesKe
   for (const [i, bucket] of buckets.entries()) {
     if (!found[i]) {
       await api.request('POST', `${base}/r2/buckets`, { name: bucket })
-      await api.request('PUT', `${base}/r2/buckets/${bucket}/lifecycle`, { rules: [RULE] })
+      try {
+        await api.request('PUT', `${base}/r2/buckets/${bucket}/lifecycle`, { rules: [RULE] })
+      } catch (error) {
+        // The next run would take it for a bucket of the person's own.
+        await api.request('DELETE', `${base}/r2/buckets/${bucket}`)
+        throw error
+      }
       continue
     }
     const { rules = [] } = await api.request('GET', `${base}/r2/buckets/${bucket}/lifecycle`)
@@ -155,7 +172,6 @@ export async function prepare(api: Cloudflare, { domain, email, name, hasTakesKe
   const app: Row = oldApp ?? newApp!.app ?? newApp
   const presets = await api.request<Row[]>('GET', `${realtime}/${app.id}/presets?per_page=100`)
   if (!presets.some((p) => p.name === PRESET.name)) await api.request('POST', `${realtime}/${app.id}/presets`, PRESET)
-  const team = oldTeam ?? await need(organization, api.request<Row>('POST', `${base}/access/organizations`, { name }))
   const emailCode = providers.find((p) => p.type === 'onetimepin') ?? await need(organization, api.request<Row>('POST', `${base}/access/identity_providers`, { name: 'One-time PIN', type: 'onetimepin', config: {} }))
   if (oldSignIn && !JSON.stringify(oldSignIn.policies ?? []).toLowerCase().includes(JSON.stringify(email.toLowerCase())))
     notes.push(`There is a sign-in for ${hostPages} already, and ${email} may not be on it. Change it under Zero Trust, Access controls, Applications.`)
@@ -170,9 +186,17 @@ export async function prepare(api: Cloudflare, { domain, email, name, hasTakesKe
   })
 
   // Keys come last, because Cloudflare shows each of them only once.
+  const secrets: Record<string, string> = {
+    ACCESS_TEAM: `https://${team.auth_domain}`,
+    ACCESS_AUD: signIn.aud,
+    CF_ACCOUNT_ID: account,
+    REALTIME_APP_ID: app.id,
+  }
   const made: string[] = []
   const undo = async () => {
     for (const id of made.splice(0)) await api.request('DELETE', `${base}/tokens/${id}`)
+    // A deploy can fail after the Worker got its secrets. Left there, they would keep the next run from making new keys.
+    for (const secret of KEYS) if (secrets[secret]) await orNull(api.request('DELETE', `${script}/secrets/${secret}`))
   }
   const key = async (use: string, resource: string, permission: string) => {
     const token = await api.request('POST', `${base}/tokens`, {
@@ -183,12 +207,6 @@ export async function prepare(api: Cloudflare, { domain, email, name, hasTakesKe
     return token as { id: string; value: string }
   }
   const inBucket = (bucket: string) => `com.cloudflare.edge.r2.bucket.${account}_default_${bucket}`
-  const secrets: Record<string, string> = {
-    ACCESS_TEAM: `https://${team.auth_domain}`,
-    ACCESS_AUD: signIn.aud,
-    CF_ACCOUNT_ID: account,
-    REALTIME_APP_ID: app.id,
-  }
   let takes: Prepared['takes'] = null
   try {
     if (!secretNames.includes('REALTIME_API_TOKEN')) secrets.REALTIME_API_TOKEN = (await key('calls', `com.cloudflare.api.account.${account}`, canCall)).value

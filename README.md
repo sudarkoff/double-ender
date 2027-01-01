@@ -62,7 +62,7 @@ So two one-hour episodes a month cost well under a dollar. Downloads are free. T
 
 ### Set it up
 
-You need [Node](https://nodejs.org) 22.18 or later, and a Cloudflare account with a domain on it and R2 turned on.
+You need [Node](https://nodejs.org) 22.18 or later, and a Cloudflare account with a domain on it. Turn on [R2](https://dash.cloudflare.com/?to=/:account/r2) and [Zero Trust](https://one.dash.cloudflare.com) there first. Both have a free plan, and Cloudflare may ask for a payment method.
 
 ```
 git clone https://github.com/sudarkoff/double-ender.git
