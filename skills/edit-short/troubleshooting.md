@@ -5,7 +5,7 @@
 | Colors are washed out or too dark | The source was HDR and didn't go through `prepare`. Phones record HDR by default. ffmpeg's own conversions don't match what the phone shows, so `prepare` uses the converter in macOS. |
 | The video stutters, or runs at 22 fps | An uneven frame rate and HDR were converted in one step, which drops frames. `prepare` does one and then the other. |
 | `prepare` says the size changed | macOS limited the picture. Check that the original is 4K or smaller. |
-| Captions come early or late | `captions` measures the delay at the pauses. If it says 0 pauses, the background is too loud for `--quiet`. Check a pause with `levels` and pass a number just above it, for example `--quiet -30`. |
+| Captions come early or late | `captions` moves the first word after each pause to where the voice comes back, and says how many pauses it found. If that's none or very few, the room is louder than it expects. Check a pause with `levels` and pass a number just above it, for example `--quiet -24`. |
 | `seams` finds nothing better | Same cause, same fix: `--quiet`. Otherwise the person moved during the pause. Cut at another pause, or keep the pause. |
 | "THE RECORDING HAS ITS OWN CUT" | The episode was edited before you got it, and your cut is next to one of its cuts. Two jumps in a row look like a glitch. Move your cut to the other side of it, or keep the pause. |
 | "The finished file is out of date" | Something changed after the render. It names what. Run `cut` if the cut changed, then `captions`, `render` and `check`. |
