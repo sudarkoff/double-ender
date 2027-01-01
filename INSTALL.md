@@ -112,7 +112,18 @@ If they want that, read `editor-prompt.md`, which setup made in this folder. It'
 
 It needs `ffmpeg` and plenty of disk space, about 6 GB for an hour with one guest and several times that while you work.
 
-## 9. Wrap up
+## 9. Offer to make shorts
+
+This is optional too, and separate from step 8. Vertical clips with captions, for YouTube Shorts, Reels and TikTok, come from [skills/edit-short](skills/edit-short/SKILL.md). Everything runs on their computer.
+
+It works only on a Mac with Apple silicon, so don't offer it on another computer. Say what it takes before they decide:
+
+- about 3.5 GB to download, and 4.1 GB on disk
+- `ffmpeg-full` from Homebrew, which comes on top of that
+
+If they want it now, read `skills/edit-short/SKILL.md` and follow "Before the first short". If not, tell them that they can ask for it later.
+
+## 10. Wrap up
 
 Tell them:
 

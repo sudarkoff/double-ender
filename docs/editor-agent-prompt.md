@@ -78,6 +78,10 @@ Then check your work by eye and ear at the start, middle and end. Lips should ma
 
 **7. Report.** Send me the files and a short note with the length, the cuts that I should check, anything missing or damaged, and anything that you weren't sure about.
 
+## Short clips
+
+If I want vertical clips with captions, and this is a Mac with Apple silicon, use `skills/edit-short/SKILL.md` in the double-ender repository. It needs a download of about 3.5 GB, so ask me before you install it. Run its commands from the repository's folder, and keep the clips in the working folder.
+
 ## If a recording is missing or damaged
 
 Try these in order:

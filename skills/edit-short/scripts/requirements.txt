@@ -1,0 +1,9 @@
+# Only what the shorts pipeline uses. mlx-whisper needs MLX and PyTorch.
+mlx-whisper==0.4.3
+mlx==0.33.0
+torch==2.16.0
+numpy==2.5.5
+opencv-python==5.1.0.95
+pillow==13.0.0
+httpx==0.29.0
+huggingface-hub==2.9.0

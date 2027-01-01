@@ -9,3 +9,4 @@ takes/
 test-results/
 .superpowers/
 .claude/
+__pycache__/

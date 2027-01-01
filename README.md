@@ -32,7 +32,7 @@ changes DNS or goes public, and never ask me for a password or a
 token.
 ```
 
-Your agent follows [INSTALL.md](INSTALL.md). It's short, so read it first. At the end, it offers to become your podcast editor too.
+Your agent follows [INSTALL.md](INSTALL.md). It's short, so read it first. At the end, it offers to become your podcast editor and to make short clips.
 
 **Without an agent,** turn on [R2](https://dash.cloudflare.com/?to=/:account/r2) and [Zero Trust](https://one.dash.cloudflare.com) in Cloudflare, and run this:
 
@@ -137,6 +137,7 @@ This deletes your recorder and every recording that is still on Cloudflare:
 
 - [Guest invitation](docs/guest-invite.md): what your guests need and what to expect.
 - [Podcast editor prompt](docs/editor-agent-prompt.md): turns your AI agent into the editor for your show. Setup saves a copy as `editor-prompt.md`, with your install's details filled in.
+- [Shorts skill](skills/edit-short/SKILL.md): teaches your agent to make vertical clips with captions. It's optional, needs a Mac with Apple silicon, and downloads about 3.5 GB. It builds on [Vibe Editing](https://github.com/maddexritter-rgb/vibe-editing).
 
 ## Help and problems
 

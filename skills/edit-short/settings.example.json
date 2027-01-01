@@ -1,0 +1,22 @@
+{
+  "name_prefix": "",
+  "max_seconds": 60,
+  "frame_rate": 30,
+  "language": "en",
+  "voice_lufs": -16,
+  "music": "",
+  "wide_framing": "podcast",
+  "captions": {
+    "size": 200,
+    "height_percent": 74,
+    "color": "FFFFFF",
+    "highlight_color": "",
+    "second_speaker_color": "FECB00",
+    "keep_as_written": [],
+    "font": null
+  },
+  "moments": [],
+  "editing": [],
+  "never": [],
+  "posting": []
+}
