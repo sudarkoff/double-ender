@@ -14,6 +14,43 @@ There is one job my agent can't do for me: be in the room when the conversation 
 
 That's all double-ender does. It records the call reliably and hands over the files. My agent downloads them and takes care of the rest, and yours can too.
 
+## Set it up
+
+You need:
+
+- An AI agent that can run commands on your computer, such as Claude Code
+- [Node](https://nodejs.org) 22.18 or newer, and Git
+- A Cloudflare account with a domain on it, and a payment method. Cloudflare asks for one before it turns on storage, even for the free amount
+
+Then paste this:
+
+```text
+Set up double-ender for me, so I can record podcast calls. Clone
+https://github.com/sudarkoff/double-ender, read its INSTALL.md, and
+follow it one step at a time. Ask me before anything that costs money,
+changes DNS or goes public, and never ask me for a password or a
+token.
+```
+
+Your agent follows [INSTALL.md](INSTALL.md). It's short, so read it first. At the end, it offers to become your podcast editor too.
+
+**Without an agent,** turn on [R2](https://dash.cloudflare.com/?to=/:account/r2) and [Zero Trust](https://one.dash.cloudflare.com) in Cloudflare, and run this:
+
+```bash
+git clone https://github.com/sudarkoff/double-ender
+cd double-ender
+npm ci
+npm run setup
+```
+
+It asks for an address, your email address and a Cloudflare token, and gives you a link that makes the token. Running it again is safe, because it reuses what is there.
+
+**To update,** run `git pull`, `npm ci` and `npm run deploy`. The first time, it opens Cloudflare's sign-in page.
+
+**To download a take,** run `node --env-file=.env.takes tools/fetch-take`. Setup put a key in `.env.takes` that can only read the recordings. Keep that file private.
+
+**Files are deleted after 90 days,** so keep your own copies.
+
 ## What it does
 
 - **Records at the source.** Each browser records its own camera and microphone, so a bad connection hurts the call and leaves the recording alone.
@@ -42,7 +79,7 @@ Some interfaces put a mix on those channels, as the Focusrite Vocaster Two does 
 
 ## What it leaves to other tools
 
-Editing, mixing, transcription, captions, noise removal, clips and publishing.
+Editing, mixing, transcription, captions, noise removal and clips: that's for your agent. To publish the finished episode, there's [one-prompt-podcast](https://github.com/sudarkoff/one-prompt-podcast).
 
 ## How it runs
 
@@ -59,29 +96,6 @@ double-ender is free. Cloudflare bills you for what you use, and each month has 
 | [Storage](https://developers.cloudflare.com/r2/pricing/) | 10 GB | $0.0185 per GB a month | about 6 GB |
 
 So two one-hour episodes a month cost well under a dollar. Downloads are free. The uploads may need more computing time than the free Workers plan allows, which isn't tested. The paid plan starts at $5 a month.
-
-### Set it up
-
-You need [Node](https://nodejs.org) 22.18 or later, and a Cloudflare account with a domain on it. Turn on [R2](https://dash.cloudflare.com/?to=/:account/r2) and [Zero Trust](https://one.dash.cloudflare.com) there first. Both have a free plan, and Cloudflare may ask for a payment method.
-
-```
-git clone https://github.com/sudarkoff/double-ender.git
-cd double-ender
-npm install
-npm run setup
-```
-
-It asks for an address for your recorder, your email address and a Cloudflare token, and gives you a link that makes the token. Then it creates the storage, the call service, the sign-in and the keys, and puts the recorder online. Running it again is safe, because it reuses what is there.
-
-Or let your agent do it:
-
-> Clone https://github.com/sudarkoff/double-ender and read its README. Help me set it up with `npm run setup`. Ask me for the address and my email. I'll run the command that needs the token myself, so that you don't see it.
-
-**To update,** run `git pull`, `npm install` and `npm run deploy`. The first time, it opens Cloudflare's sign-in page.
-
-**To download a take,** run `node --env-file=.env.takes tools/fetch-take`. Setup put a key in `.env.takes` that can only read the recordings. Keep that file private.
-
-**Files are deleted after 90 days,** so keep your own copies.
 
 <details>
 <summary>What setup makes, for doing it by hand</summary>
@@ -106,6 +120,14 @@ Then `npm run build` and `npx wrangler deploy --domain record.example.com`.
 Without the last five settings it still records, and people have to see and hear each other in another app. Without the last two, only the backup is missing. To run it without Access, for example on your own computer, set only `HOST_TOKEN` to a long random password and sign in with that.
 
 </details>
+
+### Remove it
+
+This deletes your recorder and every recording that is still on Cloudflare:
+
+1. In the double-ender folder, run `npx wrangler delete --config wrangler.deploy.json`.
+2. In the Cloudflare dashboard, empty and delete the buckets `double-ender-recordings` and `double-ender-backups`, under **Storage & databases > R2**.
+3. Delete the things called double-ender under **Realtime**, **Zero Trust > Access controls > Applications** and **Manage account > Account API tokens**.
 
 ### Test it
 
