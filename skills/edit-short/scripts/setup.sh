@@ -30,26 +30,58 @@ problem() { echo "MISSING: $*" >&2; exit 1; }
   problem "a Mac with Apple silicon. The video encoder and the transcriber work only there."
 [ $KIT_TOO = no ] || command -v git >/dev/null || problem "git. Install it with: xcode-select --install"
 
+# A terminal that was open before Homebrew was installed doesn't know its folder yet.
+HOMEBREW="${HOMEBREW_PREFIX:-/opt/homebrew}"
+BREW=brew
+command -v brew >/dev/null || { PATH="$PATH:$HOMEBREW/bin"; BREW="$(command -v brew || echo brew)"; }
+
+# Name everything that is missing at once, so that one command fixes it.
+FORMULAS=""
 # The normal Homebrew ffmpeg can't draw captions. ffmpeg-full can, and it stays out of the way of
 # another ffmpeg because Homebrew doesn't link it.
 FFMPEG=""
-for bin in "$(brew --prefix 2>/dev/null || echo /opt/homebrew)/opt/ffmpeg-full/bin" "$(dirname "$(command -v ffmpeg || echo /none/ffmpeg)")"; do
+ANY_FFMPEG="$(dirname "$(command -v ffmpeg || echo /none/ffmpeg)")"
+for bin in "$(brew --prefix 2>/dev/null || echo "$HOMEBREW")/opt/ffmpeg-full/bin" "$ANY_FFMPEG"; do
   if [ -x "$bin/ffmpeg" ] && [ -x "$bin/ffprobe" ]; then
-    filters="$("$bin/ffmpeg" -hide_banner -filters 2>/dev/null)"
+    filters="$("$bin/ffmpeg" -hide_banner -filters 2>/dev/null || true)"
     if grep -q " ass " <<<"$filters" && grep -q " subtitles " <<<"$filters"; then FFMPEG="$bin"; break; fi
   fi
 done
-if [ $KIT_TOO = no ]; then
+if [ -z "$FFMPEG" ] && [ $KIT_TOO = yes ]; then
+  echo "MISSING: an ffmpeg that can draw captions" >&2
+  FORMULAS="ffmpeg-full"
+elif [ -z "$FFMPEG" ]; then
   # Any ffmpeg can read the sound.
-  [ -n "$FFMPEG" ] || command -v ffmpeg >/dev/null || problem "ffmpeg. Install it with: brew install ffmpeg"
+  if [ -x "$ANY_FFMPEG/ffmpeg" ] && [ -x "$ANY_FFMPEG/ffprobe" ]; then
+    FFMPEG="$ANY_FFMPEG"
+  else
+    echo "MISSING: ffmpeg" >&2
+    FORMULAS="ffmpeg"
+  fi
 fi
-[ $KIT_TOO = no ] || [ -n "$FFMPEG" ] || problem "an ffmpeg that can draw captions. Install it with: brew install ffmpeg-full"
+PY=""
+if [ ! -x "$VENV/bin/python" ] && ! command -v uv >/dev/null; then
+  for p in python3.12 python3.13 python3.11; do command -v $p >/dev/null && { PY=$p; break; }; done
+  if [ -z "$PY" ]; then
+    echo "MISSING: Python 3.11, 3.12 or 3.13" >&2
+    FORMULAS="$FORMULAS python@3.12"
+  fi
+fi
+if [ -n "$FORMULAS" ]; then
+  command -v brew >/dev/null ||
+    echo "MISSING: Homebrew. Install it first with the command at https://brew.sh, in your own terminal, because it asks for the Mac's password." >&2
+  echo "Then run: $BREW install ${FORMULAS# }" >&2
+  exit 1
+fi
 
 if [ $CHECK = yes ]; then
+  MISSING=no
+  report() { echo "MISSING: $*. Run setup without --check." >&2; MISSING=yes; }
   [ $KIT_TOO = no ] || { [ "$(git -C "$KIT" rev-parse HEAD 2>/dev/null)" = "$KIT_COMMIT" ] && cmp -s "$HOME_DIR/applied.patch" "$HERE/kit.patch"; } ||
-    problem "the editing kit, or its latest fixes. Run setup without --check."
-  "$VENV/bin/python" -c "import mlx_whisper, cv2, PIL, httpx" 2>/dev/null || problem "the Python packages. Run setup without --check."
-  [ -f "$HOME_DIR/model/weights.npz" ] && [ -f "$HOME_DIR/model/config.json" ] || problem "the speech model. Run setup without --check."
+    report "the editing kit, or its latest fixes"
+  "$VENV/bin/python" -c "import mlx_whisper, cv2, PIL, httpx" 2>/dev/null || report "the Python packages"
+  [ -f "$HOME_DIR/model/weights.npz" ] && [ -f "$HOME_DIR/model/config.json" ] || report "the speech model"
+  [ $MISSING = no ] || exit 1
   echo "Ready: $HOME_DIR"; exit 0
 fi
 
@@ -79,9 +111,6 @@ if [ ! -x "$VENV/bin/python" ]; then
   if command -v uv >/dev/null; then
     uv venv -q --python 3.12 "$VENV"
   else
-    PY=""
-    for p in python3.12 python3.13 python3.11; do command -v $p >/dev/null && { PY=$p; break; }; done
-    [ -n "$PY" ] || problem "Python 3.11 to 3.13. Install it with: brew install python@3.12"
     "$PY" -m venv "$VENV"
   fi
 fi
@@ -91,10 +120,8 @@ else
   "$VENV/bin/python" -m pip install -q -r "$HERE/requirements.txt"
 fi
 # The kit calls plain "ffmpeg", "ffprobe" and "python3", and short.py puts this folder first on PATH.
-if [ -n "$FFMPEG" ]; then
-  ln -sf "$FFMPEG/ffmpeg" "$VENV/bin/ffmpeg"
-  ln -sf "$FFMPEG/ffprobe" "$VENV/bin/ffprobe"
-fi
+ln -sf "$FFMPEG/ffmpeg" "$VENV/bin/ffmpeg"
+ln -sf "$FFMPEG/ffprobe" "$VENV/bin/ffprobe"
 
 echo "Downloading the speech model (3.1 GB the first time)..."
 "$VENV/bin/python" - "$MODEL" "$MODEL_COMMIT" "$HOME_DIR/model" <<'PY'

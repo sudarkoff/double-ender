@@ -13,7 +13,7 @@ Commands below run from the repository root. Write `short` for `python3 skills/e
 
 ## Before the first short
 
-1. Run `bash skills/edit-short/scripts/setup.sh --check`. If something is missing, tell the user that the install downloads about 3.5 GB and takes up 4.1 GB, and get a yes. Nearly all of that is Whisper, so if `setup.sh --transcribe-only --check` says Ready, only the small editing kit is left. Then run it without `--check`. If it asks for `ffmpeg-full`, that comes from Homebrew.
+1. Run `bash skills/edit-short/scripts/setup.sh --check`. If something is missing, tell the user that the install downloads about 3.5 GB and takes up 4.1 GB, and get a yes. Nearly all of that is Whisper, so if `setup.sh --transcribe-only --check` says Ready, only the small editing kit is left. Then run it without `--check`. If it names tools from Homebrew, install them with the command it prints. `ffmpeg-full` takes about 1.1 GB on disk. If Homebrew itself is missing, the user has to install it in their own terminal, because it asks for their password.
 2. If there is no `shorts.json` in or above the folder for shorts, ask the questions in [settings.md](settings.md), one at a time, and save it there. Read it at the start of every job. Its `moments`, `editing`, `never` and `posting` lists are the user's own rules, and they win over this page.
 
 ## Steps

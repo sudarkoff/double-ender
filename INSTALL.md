@@ -19,7 +19,7 @@ Work through the steps in order. Tell them in a few words what each step did, an
 ## 1. Check the computer
 
 - Node 22.18 or newer: `node --version`. If it's missing or older, ask them to install it from nodejs.org.
-- Git: `git --version`.
+- Git: `git --version`. On a new Mac this opens a window that offers to install Apple's command line tools. Ask them to accept it and wait until it's done.
 
 ## 2. Ask two questions
 
@@ -110,15 +110,25 @@ This is optional. double-ender only records, and you can do the rest.
 
 If they want that, read `editor-prompt.md`, which setup made in this folder. It's the brief for your job, with the folder, the buckets and the key filled in. Ask for the parts that are still in [brackets], and save the answers in that file. Then follow its section "Before the first episode".
 
-It needs `ffmpeg` and plenty of disk space, about 6 GB for an hour with one guest and several times that while you work.
+The raw recordings take about 6 GB for an hour with one guest, and the work takes several times that, so check that there's enough free space.
 
-**Transcripts** come from Whisper, a speech model that runs on their computer, so nothing is uploaded. On a Mac with Apple silicon, install the copy that the shorts in step 9 use too, so that it's downloaded only once. Tell them that it's about 3.5 GB to download and 4.1 GB on disk, and get a yes:
+**Transcripts** come from Whisper, a speech model that runs on their computer, so nothing is uploaded.
+
+**On a Mac with Apple silicon,** see what's missing. A new Mac has none of it:
 
 ```bash
-bash skills/edit-short/scripts/setup.sh --transcribe-only
+bash skills/edit-short/scripts/setup.sh --transcribe-only --check
 ```
 
-On another computer, ask before you install any other version of Whisper, and say how big it is.
+Then tell them everything it takes, and get one yes for all of it:
+
+- **Homebrew,** which installs the other tools. They run its command from [brew.sh](https://brew.sh) in their own terminal, because it asks for the Mac's password. They should also run the "Next steps" that it prints at the end.
+- **ffmpeg and Python,** about 0.3 GB. You install them with the `brew install` command that the check printed.
+- **Whisper,** about 3.5 GB to download and 4.1 GB on disk. You install it by running the same script without `--check`. The shorts in step 9 use this copy too.
+
+Run the check again at the end. It must say `Ready`.
+
+**On another computer,** install `ffmpeg` if it's missing. Then ask before you install a version of Whisper that runs there, and say how big it is.
 
 ## 9. Offer to make shorts
 
@@ -126,8 +136,8 @@ This is optional too. Vertical clips with captions, for YouTube Shorts, Reels an
 
 It works only on a Mac with Apple silicon, so don't offer it on another computer. Say what it takes before they decide:
 
-- **With Whisper from step 8 already there:** the editing kit, which is under 0.1 GB, and `ffmpeg-full` from Homebrew.
-- **Without it:** Whisper as well, about 3.5 GB to download.
+- **With Whisper from step 8 already there:** the editing kit, which is under 0.1 GB, and `ffmpeg-full` from Homebrew, which takes about 1.1 GB on disk with everything it needs.
+- **Without it:** Whisper and the tools from step 8 as well, about 3.5 GB to download.
 
 If they want it now, read `skills/edit-short/SKILL.md` and follow "Before the first short". If not, tell them that they can ask for it later.
 
