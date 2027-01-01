@@ -4,7 +4,7 @@ A call recorder for the browser. Everyone's audio and video is recorded on their
 
 ![The host's screen during a recording: the guest fills the window, with a timer and a Stop button below](docs/images/recording.png)
 
-> **Status:** an early version. It records whole calls in Chrome and Safari, and has an automated test for every failure listed below. It hasn't recorded a published episode yet. The setup is new, and nobody has run it on their own account yet.
+> **Status:** an early version. It records whole calls in Chrome and Safari, and has an automated test for every failure listed below. The setup is new, and nobody has run it on their own account yet.
 
 ## Why I'm building this
 
@@ -47,13 +47,15 @@ It asks for an address, your email address and a Cloudflare token, and gives you
 
 **To update,** run `git pull`, `npm ci` and `npm run deploy`. The first time, it opens Cloudflare's sign-in page.
 
+**To let someone else host,** add their email address to the double-ender sign-in in Cloudflare, under **Zero Trust > Access controls > Applications**. Every host sees all the recordings.
+
 **To download a take,** run `node --env-file=.env.takes tools/fetch-take`. Setup put a key in `.env.takes` that can only read the recordings. Keep that file private.
 
 **Files are deleted after 90 days,** so keep your own copies.
 
 ## What it does
 
-- **Records at the source.** Each browser records its own camera and microphone, so a bad connection hurts the call and leaves the recording alone.
+- **Records at the source.** Each browser records its own camera and microphone, so a bad connection hurts the call but not the recording.
 - **Saves to disk first.** Every few seconds of the recording are saved on that person's computer, then uploaded during the call.
 - **Picks up where it left off.** After a crash or a lost connection, opening the same link uploads whatever is missing.
 - **Tells your agent when it's ready.** When a recording is complete, a manifest appears in storage. It lists every file and when each one started, so your agent can line them up.
@@ -67,9 +69,8 @@ Guests open a link. They don't install anything or create an account.
 ### What it can't do
 
 - **Phones, tablets and Firefox don't work.** Everyone needs a computer with an up-to-date Chrome or Edge, or Safari 26 or later on a Mac. Windows isn't tested yet.
-- **Video is 1080p at 30 frames a second**, or whatever less the camera gives. There's no 4K.
-- **There's no hosted version.** You run it on your own Cloudflare account.
-- **One host account.** Only one email address can sign in.
+- **Video is 1080p at 30 frames a second**, or whatever less the camera gives. There's no 4K yet.
+- **There's no hosted version.** You run it on your own Cloudflare account. That being said, if you'd pay for a service like this, tell us how much: [support@unleashyour.tech](mailto:support@unleashyour.tech).
 
 ### Two people on one computer
 
@@ -79,7 +80,7 @@ Some interfaces put a mix on those channels, as the Focusrite Vocaster Two does 
 
 ## What it leaves to other tools
 
-Editing, mixing, transcription, captions, noise removal and clips: that's for your agent.
+Editing, mixing, transcription, captions, noise removal and clips: that's for your agent, or you.
 
 ## Companion project: podcast hosting
 
