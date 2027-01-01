@@ -4,7 +4,7 @@ A call recorder for the browser. Everyone's audio and video is recorded on their
 
 ![The host's screen during a recording: the guest fills the window, with a timer and a Stop button below](docs/images/recording.png)
 
-> **Status:** an early version. It records whole calls in Chrome and Safari, and has an automated test for every failure listed below. It hasn't recorded a published episode yet.
+> **Status:** an early version. It records whole calls in Chrome and Safari, and has an automated test for every failure listed below. It hasn't recorded a published episode yet. The setup is new, and nobody has run it on their own account yet.
 
 ## Why I'm building this
 
