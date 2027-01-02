@@ -30,10 +30,10 @@ test('everyone gets the full state on connecting, also after an eviction', async
   const { session, sessionId, host: h, guest } = await newSession()
   const george = await connect(h)
   expect(await george.state()).toEqual({
-    sessionId, title: 'Sam, on running a team', backup: 'off', you: h.participantId, ended: false, take: null, takes: [],
+    sessionId, title: 'Sam, on running a team', backup: 'off', you: h.participantId, ended: false, take: null, takes: [], moments: [],
     people: [
-      { id: h.participantId, role: 'host', name: 'George', joined: true, connected: true, ready: false, headphones: true, trouble: null, chunks: 0, stored: 0, done: true, storedToMs: null, link: null },
-      { id: guest.participantId, role: 'guest', name: 'Sam', joined: true, connected: false, ready: false, headphones: true, trouble: null, chunks: 0, stored: 0, done: true, storedToMs: null, link: expect.stringMatching(/^[0-9a-f]{8}$/) },
+      { id: h.participantId, role: 'host', name: 'George', joined: true, connected: true, ready: false, headphones: true, trouble: null, chunks: 0, stored: 0, done: true, storedToMs: null, checked: false, link: null },
+      { id: guest.participantId, role: 'guest', name: 'Sam', joined: true, connected: false, ready: false, headphones: true, trouble: null, chunks: 0, stored: 0, done: true, storedToMs: null, checked: false, link: expect.stringMatching(/^[0-9a-f]{8}$/) },
     ],
   })
   george.send({ ...ready, headphones: false })

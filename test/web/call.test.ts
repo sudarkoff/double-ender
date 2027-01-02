@@ -8,6 +8,7 @@ import { Call, forgetSession } from '../../web/lib/call.ts'
 import { FakeMediaRecorder, FakeStream, FakeTrack } from '../recorder/fakes.ts'
 import { track } from '../recorder/fixtures.ts'
 import { fragment, header } from '../recorder/mp4.ts'
+import { block, cluster, HEADER as webmHeader, packet } from '../recorder/webm.ts'
 import { callNotice } from '../../web/lib/screens.ts'
 
 const sdk = vi.hoisted(() => ({ init: async (_: object): Promise<object> => ({}) }))
@@ -472,4 +473,52 @@ test('a camera that slows down is told to the person and the host, until it is o
   state()
   await expect.poll(told).toEqual(['slow-camera', null, 'slow-camera', null])
   expect(callNotice(call, 'offline')).not.toBe(warning)
+})
+
+describe('looking at what was recorded', () => {
+  const piece = Uint8Array.from([...webmHeader, ...cluster(0), ...block(0, packet(1))])
+  const mic = () => recorders.filter((r) => !r.options.videoBitsPerSecond).at(-1)!
+  const sent = (type: string) => socket.sent.filter((m) => m.type === type)
+  const ended = (id: string) => ({ takes: [{ id }] }) as unknown as Partial<SessionState>
+  /** What the browser makes of a piece: this much sound, or an answer that comes later. */
+  let decode: () => Promise<object>
+  beforeEach(() => {
+    decode = async () => ({ numberOfChannels: 1, sampleRate: 48_000, getChannelData: () => new Float32Array(4800).fill(1) })
+    vi.stubGlobal('OfflineAudioContext', class {
+      decodeAudioData = () => decode()
+    })
+  })
+
+  test('it says so after Stop, and only once the last piece was looked at', async () => {
+    const call = await inCall()
+    state(take('t1'))
+    await expect.poll(() => call.takeId).toBe('t1')
+    const late = Promise.withResolvers<object>()
+    decode = () => late.promise
+    for (const r of recorders) r.begin()
+    mic().data(piece)
+    state(ended('t1'))
+    await expect.poll(() => call.takeId).toBeNull()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent('checked')).toEqual([])
+    late.resolve({ numberOfChannels: 1, sampleRate: 48_000, getChannelData: () => new Float32Array(4800 * 3).fill(1) })
+    await expect.poll(() => sent('checked')).toEqual([{ type: 'checked', takeId: 't1' }])
+    expect(sent('found').at(-1)).toMatchObject({ takeId: 't1', found: [{ kind: 'distorted', isSerious: false }] })
+    // Nothing is said twice, unless the line was down.
+    state(ended('t1'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent('checked')).toHaveLength(1)
+    socket.sent = []
+    socket.dispatchEvent(new Event('open'))
+    expect([...sent('found'), ...sent('checked')]).toMatchObject([{ takeId: 't1' }, { takeId: 't1' }])
+  })
+
+  test('a page that wasn’t in the take has nothing left to look at', async () => {
+    await connected()
+    state({ ...take('t2'), ...ended('t1') })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent('checked')).toEqual([])
+    state(ended('t2'))
+    await expect.poll(() => sent('checked')).toEqual([{ type: 'checked', takeId: 't2' }])
+  })
 })

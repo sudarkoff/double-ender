@@ -302,3 +302,32 @@ test('passes on how well our own picture and sound get through', async () => {
   meetings[0]!.self.emit('mediaScoreUpdate', { kind: 'video', isScreenshare: false, score: 4, scoreStats: { packetsLostPercentage: 7 } })
   expect(scores).toEqual([{ kind: 'video', score: 4, lossPercent: 7 }])
 })
+
+test('another sound takes the place of the microphone for a while, and the picture stays as it is', async () => {
+  const devices = new Devices()
+  use(devices)
+  await settle()
+  const [meeting] = meetings
+  const picture = meeting!.sent.video
+  const clip = new Track('audio')
+  await live.useSound(clip as unknown as MediaStreamTrack)
+  expect(meeting!.sent).toEqual({ video: picture, audio: clip })
+  expect(devices.audio.copies.map((t) => t.stopped)).toEqual([true])
+  await live.useSound(null)
+  expect(meeting!.sent).toEqual({ video: picture, audio: devices.audio.copies[1] })
+  expect(devices.audio.copies.map((t) => t.stopped)).toEqual([true, false])
+  expect(devices.audio.stopped).toBe(false)
+  expect(meetings).toHaveLength(1)
+})
+
+test('a sound that should end while the call is away doesn’t come back with it', async () => {
+  const devices = new Devices()
+  use(devices)
+  await settle()
+  await live.useSound(new Track('audio') as unknown as MediaStreamTrack)
+  meetings[0]!.meta.emit('socketConnectionUpdate', { state: 'failed' })
+  await live.useSound(null)
+  await settle(10_000)
+  expect(meetings).toHaveLength(2)
+  expect(meetings[1]!.sent.audio).toBe(devices.audio.copies.at(-1))
+})

@@ -40,6 +40,9 @@ export class LiveCall {
   /** The devices whose clones are in the call. */
   #sent: MediaStream | undefined
   #clones: MediaStreamTrack[] = []
+  /** What the others hear in place of the microphone, and what they hear now. */
+  #sound: MediaStreamTrack | null = null
+  #sentSound: MediaStreamTrack | null = null
   #busy = false
   #failures = 0
   #timer: ReturnType<typeof setTimeout> | undefined
@@ -66,6 +69,12 @@ export class LiveCall {
     void this.#work()
   }
 
+  /** Sends this sound in place of the microphone, or the microphone again. The recording never hears of it. */
+  async useSound(sound: MediaStreamTrack | null): Promise<void> {
+    this.#sound = sound
+    await this.#work()
+  }
+
   /** Brings the call in line with what is wanted, one step after another. */
   async #work(): Promise<void> {
     if (this.#busy || this.#timer) return
@@ -82,6 +91,7 @@ export class LiveCall {
           this.#set('connecting')
           await this.#join()
         } else if (this.#sent !== media) await this.#send(this.#meeting, media)
+        else if (this.#sentSound !== this.#sound) await this.#changeSound(this.#meeting, media)
         else break
       }
     } catch (error) {
@@ -191,6 +201,7 @@ export class LiveCall {
     const [audio, video] = [media.getAudioTracks()[0]?.clone(), media.getVideoTracks()[0]?.clone()]
     this.#clones = [audio, video].filter((t) => t !== undefined)
     this.#sent = media
+    this.#sentSound = null
     // The SDK would open any other microphone when this one ends, and the others would hear what isn't recorded.
     audio?.addEventListener('ended', (event) => event.stopImmediatePropagation())
     if (audio) await self.enableAudio(audio)
@@ -201,6 +212,22 @@ export class LiveCall {
     if (meeting !== this.#meeting) return
     this.#failures = 0
     this.#set('on')
+  }
+
+  async #changeSound(meeting: Meeting, media: MediaStream): Promise<void> {
+    const sound = this.#sound
+    if (meeting.self.audioEnabled) await meeting.self.disableAudio()
+    if (meeting !== this.#meeting) return
+    for (const track of this.#clones.filter((t) => t.kind === 'audio')) track.stop()
+    this.#clones = this.#clones.filter((t) => t.kind !== 'audio')
+    const track = sound ?? media.getAudioTracks()[0]?.clone()
+    this.#sentSound = sound
+    if (!track) return
+    // Whoever made the other sound ends it.
+    if (!sound) this.#clones.push(track)
+    track.addEventListener('ended', (event) => event.stopImmediatePropagation())
+    await meeting.self.enableAudio(track)
+    if (meeting === this.#meeting && !meeting.self.audioEnabled) throw new Error('The call didn’t take the sound')
   }
 
   #drop(): void {

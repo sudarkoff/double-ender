@@ -1,5 +1,5 @@
 import type { ServerClock } from '../../src/recorder/index.ts'
-import { CLOSED, type Command, PROTOCOL, type SessionState, type ToBrowser, type ToServer, type Trouble } from '../../src/shared/protocol.ts'
+import { CLOSED, type Command, type Found, PROTOCOL, type SessionState, type ToBrowser, type ToServer, type Trouble } from '../../src/shared/protocol.ts'
 
 const WAITS_MS = [500, 1000, 2000, 4000, 5000]
 const FIRST_PINGS = 8
@@ -41,6 +41,8 @@ export class SessionSocket {
   #ready: ToServer | undefined
   #trouble: Trouble | null = null
   readonly #seqs = new Map<string, number>()
+  /** What was found in each track, and which takes were looked at in full. */
+  readonly #checks = new Map<string, ToServer>()
   #state: SessionState | undefined
   /** Stop or End, until a state shows that it worked. */
   #waiting: { type: 'stop' | 'end'; takeId: string | undefined; sent: boolean } | undefined
@@ -67,6 +69,26 @@ export class SessionSocket {
   reportSeq(trackId: string, seq: number): void {
     this.#seqs.set(trackId, seq)
     this.#send({ type: 'seq', trackId, seq })
+  }
+
+  reportFound(takeId: string, trackId: string, found: Found[]): void {
+    this.#sendCheck(trackId, { type: 'found', takeId, trackId, found })
+  }
+
+  /** Once for each take. */
+  reportChecked(takeId: string): void {
+    if (!this.#checks.has(takeId)) this.#sendCheck(takeId, { type: 'checked', takeId })
+  }
+
+  #sendCheck(key: string, message: ToServer): void {
+    this.#checks.delete(key)
+    this.#checks.set(key, message)
+    this.#send(message)
+  }
+
+  /** The host has heard this moment and can live with it. */
+  reportFine(moment: string): void {
+    this.#send({ type: 'fine', moment })
   }
 
   /** Stop and End are repeated until they have worked. A late Record would surprise everyone. */
@@ -131,6 +153,7 @@ export class SessionSocket {
     if (this.#ready) this.#send(this.#ready)
     if (this.#trouble) this.#send({ type: 'trouble', trouble: this.#trouble })
     for (const [trackId, seq] of this.#seqs) this.#send({ type: 'seq', trackId, seq })
+    for (const message of this.#checks.values()) this.#send(message)
     // The first state shows whether it is still needed.
     if (this.#waiting) this.#waiting.sent = false
     this.#ping()

@@ -23,6 +23,8 @@ export interface RecorderOptions {
   locks: LockManager
   onSeq(trackId: string, seq: number): void
   onAlert(alert: Alert): void
+  /** A piece that is saved, or as good as the disk allows. Nothing waits for what happens to it here. */
+  onPiece?(track: TrackRecord, chunk: ChunkMeta, bytes: ArrayBuffer): void
   onTakeDone(sessionId: string, takeId: string): void
   /** The recorded picture has become far too slow, or is fine again. */
   onSlow?(isSlow: boolean): void
@@ -129,6 +131,7 @@ export class Recorder {
       },
       onChunk: async (chunk, bytes) => {
         this.#onChunk(track, chunk, bytes, await saveChunk(chunk, bytes))
+        this.#o.onPiece?.(track, chunk, bytes)
         const wasSlow = isSlow
         isSlow = rate?.add(bytes) ?? false
         if (isSlow !== wasSlow) this.#o.onSlow?.(isSlow)

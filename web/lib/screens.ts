@@ -121,7 +121,9 @@ function fullScreenButton() {
 /** The screen during a take: the pictures get all the room, and the rest is in one bar below them. */
 export function takeScreen(...controls: (HTMLElement | false)[]) {
   const tiles = h('div', { className: 'tiles' })
-  const notice = h('p', { className: 'notice', role: 'status' })
+  const notice = h('p', { role: 'status' })
+  const gotIt = h('button', { type: 'button', className: 'quiet' }, 'Got it')
+  const noticeRow = h('div', { className: 'notice' }, notice, gotIt)
   const time = h('div', { className: 'time' })
   const line = h('p', { className: 'line' })
   const full = fullScreenButton()
@@ -138,7 +140,7 @@ export function takeScreen(...controls: (HTMLElement | false)[]) {
   const observer = new ResizeObserver(arrange)
   observer.observe(tiles)
   return {
-    element: h('main', { className: 'take' }, tiles, notice,
+    element: h('main', { className: 'take' }, tiles, noticeRow,
       h('div', { className: 'controls' }, h('h1', {}, 'Recording'), time, line, full.button, ...controls)),
     showTiles(key: string, build: () => HTMLElement[]) {
       show(key, build)
@@ -150,11 +152,15 @@ export function takeScreen(...controls: (HTMLElement | false)[]) {
       large = tile
       arrange()
     },
-    update(call: Call, text: string, notices: string[]) {
+    /** `onGotIt` is there when the host can close the notice. */
+    update(call: Call, text: string, notices: string[], onGotIt?: () => void) {
       const { take } = call.state ?? {}
       if (take) setText(time, clockText(call.clock.now() - take.startedAtMs))
       setText(line, text)
       setText(notice, notices.filter(Boolean).join('\n'))
+      noticeRow.hidden = !notice.textContent
+      gotIt.hidden = !onGotIt
+      gotIt.onclick = onGotIt ?? null
     },
     close() {
       observer.disconnect()

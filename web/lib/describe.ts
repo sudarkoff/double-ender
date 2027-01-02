@@ -60,7 +60,7 @@ export function takeStatus(state: SessionState, nowMs: number): { line: string; 
 }
 
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
-const missingText = (seconds: number) => (seconds < 120 ? count(seconds, 'second') : count(Math.round(seconds / 60), 'minute'))
+export const missingText = (seconds: number) => (seconds < 120 ? count(seconds, 'second') : count(Math.round(seconds / 60), 'minute'))
 
 /** The badge in the list of sessions. */
 export function describeSession(s: Summary): { text: string; tone: string } {

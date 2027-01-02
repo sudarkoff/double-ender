@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { TrackRecord } from '../recorder/types.ts'
-import { CLOSED, type Command, CONSENT, MAX_GUESTS, type Person, type PersonStats, type Picture, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
+import { CLOSED, type ClipTrack, type Command, CONSENT, type Found, MAX_GUESTS, type Moment, type Person, type PersonStats, type Picture, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
 import type { Env } from './env.ts'
 import { readMessage } from './message.ts'
 import { Room } from './room.ts'
@@ -31,11 +31,24 @@ const KEEP_MS = 90 * 24 * HOUR_MS
 const MAX_SEQ = 21_600
 /** Each reload during a take adds two. */
 const MAX_TRACKS = 100
+/** In one take. Far more than there can be, unless a browser sends nonsense. */
+const MAX_MOMENTS = 500
 
 const CHUNK_SECONDS = 4
+/** Safari says only every 10 seconds when a piece of sound is from. */
+const CLUSTER_MS = 12_000
 
 /** The names of people in takes that were made before they changed them. */
 const TAKE_NAMES = 'CREATE TABLE IF NOT EXISTS take_names (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));'
+
+/** What each computer found in its own recordings, and which takes it has looked at in full. */
+const CHECKS = `
+  CREATE TABLE IF NOT EXISTS moments (
+    id TEXT PRIMARY KEY, take_id TEXT NOT NULL, participant_id TEXT NOT NULL, track_id TEXT NOT NULL,
+    found TEXT NOT NULL, fine INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS checked (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));
+`
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS session (
@@ -56,6 +69,7 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS take_people (take_id TEXT NOT NULL, participant_id TEXT NOT NULL, PRIMARY KEY (take_id, participant_id));
   ${TAKE_NAMES}
+  ${CHECKS}
   CREATE TABLE IF NOT EXISTS tracks (
     id TEXT PRIMARY KEY, take_id TEXT NOT NULL, participant_id TEXT NOT NULL, kind TEXT NOT NULL, mime_type TEXT NOT NULL,
     started_at_ms REAL, reported_seq INTEGER NOT NULL DEFAULT -1, last_seq INTEGER NOT NULL DEFAULT -1, ended TEXT,
@@ -129,6 +143,7 @@ function lengthMs(take: TakeRow, tracks: TrackRow[]): number {
 
 const refuse = (status: Refusal['status']): Refusal => ({ ok: false, status })
 const OK = { ok: true } as const
+const name = (seq: number) => String(seq).padStart(8, '0')
 const isSeq = (n: number, min = 0) => Number.isInteger(n) && n >= min && n <= MAX_SEQ
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -173,6 +188,7 @@ export class Session extends DurableObject<Env> {
     const columns = this.#sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('session')").toArray().map((c) => c.name)
     if (columns.length === 0) return
     this.#sql.exec(TAKE_NAMES)
+    this.#sql.exec(CHECKS)
     if (columns.includes('ended_at_ms')) return
     this.#sql.exec('ALTER TABLE session ADD COLUMN ended_at_ms INTEGER')
     this.#sql.exec('ALTER TABLE session ADD COLUMN active_at_ms INTEGER')
@@ -386,7 +402,7 @@ export class Session extends DurableObject<Env> {
     const stored = this.#storedHash(trackId, seq)
     if (stored !== undefined && stored !== sha256) return refuse(409)
     const { take_id, participant_id } = track.row
-    const key = trackPrefix(track.sessionId, take_id, participant_id, trackId) + String(seq).padStart(8, '0')
+    const key = trackPrefix(track.sessionId, take_id, participant_id, trackId) + name(seq)
     return { ok: true, key, have: stored !== undefined }
   }
 
@@ -501,7 +517,7 @@ export class Session extends DurableObject<Env> {
 
   /** Forgets everyone and everything. What stays tells browsers that the session was deleted. */
   #clear(): void {
-    for (const table of ['participants', 'secrets', 'pages', 'takes', 'take_people', 'take_names', 'tracks', 'chunks']) this.#sql.exec(`DELETE FROM ${table}`)
+    for (const table of ['participants', 'secrets', 'pages', 'takes', 'take_people', 'take_names', 'tracks', 'chunks', 'moments', 'checked']) this.#sql.exec(`DELETE FROM ${table}`)
     this.#sql.exec("UPDATE session SET title = ''")
     this.#room.clear()
   }
@@ -530,6 +546,35 @@ export class Session extends DurableObject<Env> {
       .toArray()
       .map(({ settings, ...p }) => ({ ...p, picture: readPicture(settings) }))
     return { ok: true, people }
+  }
+
+  /** The pieces of sound from this time, in server time. They begin early enough for one of them to say when it is. */
+  async clip(fromMs: number, toMs: number): Promise<Answer<{ tracks: ClipTrack[] }>> {
+    const session = this.#session()
+    if (!session.ok) return session
+    const tracks = this.#sql
+      .exec<TrackRow>("SELECT * FROM tracks WHERE kind = 'mic' AND started_at_ms < ? ORDER BY started_at_ms", toMs)
+      .toArray()
+      .flatMap((t): ClipTrack[] => {
+        const seqs = this.#sql
+          .exec<{ seq: number }>('SELECT seq FROM chunks WHERE track_id = ? AND end_ms > ? AND start_ms < ? ORDER BY seq', t.id, fromMs - CLUSTER_MS, toMs)
+          .toArray()
+          .map((c) => c.seq)
+        const isOver = t.ended !== null && (t.stored_to_ms ?? 0) <= fromMs
+        if (isOver) return []
+        const isWhole = seqs.length > 0 && seqs.at(-1)! - seqs[0]! === seqs.length - 1
+        return [{ trackId: t.id, participantId: t.participant_id, startedAtMs: t.started_at_ms!, seqs, isComplete: isWhole && (t.ended !== null || (t.stored_to_ms ?? 0) >= toMs) }]
+      })
+    return { ok: true, tracks }
+  }
+
+  /** Where a stored piece of sound is. */
+  async pieceKey(trackId: string, seq: number): Promise<Answer<{ key: string }>> {
+    const session = this.#session()
+    if (!session.ok) return session
+    const track = this.#trackRow(trackId)
+    if (!track || track.kind !== 'mic' || this.#storedHash(trackId, seq) === undefined) return refuse(404)
+    return { ok: true, key: trackPrefix(session.sessionId, track.take_id, track.participant_id, trackId) + name(seq) }
   }
 
   /** Opens a browser's socket. */
@@ -581,6 +626,15 @@ export class Session extends DurableObject<Env> {
       case 'trouble':
         attach(socket, { ...me, trouble: message.trouble })
         return this.#broadcast('host')
+      case 'found':
+        this.#find(me.participantId, message.takeId, message.trackId, message.found)
+        return this.#broadcast('host')
+      case 'checked':
+        if (this.#takeRow(message.takeId)) this.#sql.exec('INSERT OR IGNORE INTO checked VALUES (?, ?)', message.takeId, me.participantId)
+        return this.#broadcast('host')
+      case 'fine':
+        if (me.role === 'host') this.#sql.exec('UPDATE moments SET fine = 1 WHERE id = ?', message.moment)
+        return this.#broadcast('host')
       case 'seq':
         if (this.#trackRow(message.trackId)?.participant_id === me.participantId && isSeq(message.seq)) this.#report(message.trackId, message.seq)
         return
@@ -597,6 +651,27 @@ export class Session extends DurableObject<Env> {
 
   override async webSocketError(socket: WebSocket): Promise<void> {
     await this.webSocketClose(socket)
+  }
+
+  /** Takes the place of what was found in this track before. The host's word on a moment stays while it starts at the same time. */
+  #find(participantId: string, takeId: string, trackId: string, found: Found[]): void {
+    if (!this.#takeRow(takeId)) return
+    const ids = found.map((f) => `${participantId}:${trackId}:${f.kind}:${f.startMs}`)
+    this.#sql.exec('DELETE FROM moments WHERE take_id = ? AND participant_id = ? AND track_id = ? AND id NOT IN (SELECT value FROM json_each(?))', takeId, participantId, trackId, JSON.stringify(ids))
+    const { n } = this.#sql.exec<{ n: number }>('SELECT count(*) AS n FROM moments WHERE take_id = ?', takeId).one()
+    if (n + found.length > MAX_MOMENTS) return
+    found.forEach(({ kind, startMs, endMs, seconds, isOpen, isSerious }, i) => this.#sql.exec(
+      `INSERT INTO moments (id, take_id, participant_id, track_id, found) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET found = excluded.found`,
+      ids[i]!, takeId, participantId, trackId, JSON.stringify({ kind, startMs, endMs, seconds, isOpen, isSerious })))
+  }
+
+  #moments(takeId: string): Moment[] {
+    return this.#sql
+      .exec<{ id: string; participant_id: string; found: string; fine: number }>('SELECT id, participant_id, found, fine FROM moments WHERE take_id = ?', takeId)
+      .toArray()
+      .map((m) => ({ ...(JSON.parse(m.found) as Found), id: m.id, participantId: m.participant_id, isFine: m.fine === 1 }))
+      .sort((a, b) => a.startMs - b.startMs)
   }
 
   /** Does what the host asked, or answers false. */
@@ -644,7 +719,7 @@ export class Session extends DurableObject<Env> {
     const sockets = this.#sockets().filter((socket) => to === 'everyone' || attachment(socket).role === 'host')
     if (sockets.length === 0) return
     const state = this.#state('')
-    const forGuests: SessionState = { ...state, backup: 'off', people: state.people.map((p) => ({ ...p, link: null })) }
+    const forGuests: SessionState = { ...state, backup: 'off', moments: [], people: state.people.map((p) => ({ ...p, link: null })) }
     for (const socket of sockets) {
       const { participantId, role } = attachment(socket)
       send(socket, { type: 'state', state: { ...(role === 'host' ? state : forGuests), you: participantId } })
@@ -657,6 +732,8 @@ export class Session extends DurableObject<Env> {
     const tracks = this.#sql.exec<TrackRow>('SELECT * FROM tracks').toArray()
     const running = takes.find((t) => t.stopped_at_ms === null)
     const inTake = new Set(this.#sql.exec<{ k: string }>("SELECT take_id || '/' || participant_id AS k FROM take_people").toArray().map((r) => r.k))
+    const last = takes.findLast((t) => t !== running)
+    const checked = new Set(this.#sql.exec<{ id: string }>('SELECT participant_id AS id FROM checked WHERE take_id = ?', last?.id ?? '').toArray().map((r) => r.id))
     const sockets = new Map(this.#sockets().map((s) => [attachment(s).participantId, attachment(s)]))
     const people = this.#sql
       .exec<PersonRow>("SELECT id, role, name, headphones, (role = 'host' OR consent_at_ms IS NOT NULL) AS joined, substr(invite_hash, 1, 8) AS link FROM participants ORDER BY rowid")
@@ -685,6 +762,7 @@ export class Session extends DurableObject<Env> {
           stored: cams.reduce((n, t) => n + t.stored, 0),
           done: takes.filter((t) => t !== running && inTake.has(`${t.id}/${p.id}`)).every(isIn),
           storedToMs: Math.min(...arrived) || null,
+          checked: checked.has(p.id),
           link: p.link,
         }
       })
@@ -697,6 +775,7 @@ export class Session extends DurableObject<Env> {
       takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds, startedAtMs: t.record_pressed_at_ms, durationMs: lengthMs(t, tracks) })),
       people,
       backup: this.#room.backup,
+      moments: this.#moments((running ?? last)?.id ?? ''),
     }
   }
 

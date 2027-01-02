@@ -82,7 +82,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .take .with-large { display: flex; flex-wrap: wrap; justify-content: center; }
 .with-large .tile { flex: none; width: calc(var(--row) * 16 / 9); height: var(--row); }
 .with-large .large { order: -1; width: 100%; height: calc(100% - var(--row) - 4px); }
-.take .notice { flex: none; border-radius: 0; background: #fff; color: var(--burgundy); font-weight: 700; white-space: pre-line; }
+.take .notice { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 10px 20px; border-radius: 0; background: #fff; color: var(--burgundy); font-size: 20px; font-weight: 700; white-space: pre-line; }
 .controls { flex: none; min-height: 72px; padding: 10px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
 .controls h1 { font-size: 24px; letter-spacing: -0.02em; }
 .controls h1::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 10px; border-radius: 50%; background: #ff3b30; }
@@ -101,6 +101,19 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .links { flex: none; }
 /* A button that takes you somewhere on this page. */
 .link { min-height: 44px; padding: 0; border: 0; background: transparent; text-decoration: underline; }
+
+.band { padding: 20px 28px; border-radius: 12px; background: var(--mist-deep); }
+.band h2 { margin: 0 0 4px; font-size: 40px; line-height: 1.05; letter-spacing: -0.035em; font-weight: 800; }
+.band p { font-size: 20px; }
+.band[data-tone='good'] { background: var(--green); color: #fff; }
+.band[data-tone='good'] .main { background: #fff; color: var(--green); }
+.band[data-tone='wait'] { background: var(--yellow); }
+.band[data-tone='bad'] { background: var(--ink); color: #fff; }
+.band ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.band li { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding-top: 14px; border-top: 2px solid color-mix(in srgb, currentColor 35%, transparent); font-size: 20px; }
+.band li + li { margin-top: 14px; }
+.band .at { font-weight: 700; font-variant-numeric: tabular-nums; }
+.band .what { flex: 1 1 260px; }
 
 h2 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.01em; }
 .two { display: flex; flex-wrap: wrap; gap: 28px 48px; }

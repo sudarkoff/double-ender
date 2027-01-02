@@ -1,6 +1,6 @@
+import { listen } from './ears.ts'
 import type { Other } from './live.ts'
 
-const TICK_MS = 100
 /** So long someone has to talk before they are large. A laugh or an "mm-hm" is shorter. */
 const TURN_TICKS = 12
 /** Talking is this much louder than the quietest that their microphone was lately. */
@@ -35,47 +35,13 @@ export class Speaker {
   }
 }
 
-/** Listens to the guests and calls back when another one is large. It only listens, and their sound is played elsewhere. */
+/** Listens to the guests and calls back when another one is large. */
 export function watchSpeaker(guests: () => Other[], onChange: (id: string | undefined) => void): () => void {
-  const context = new AudioContext()
-  const ears = new Map<string, { track: MediaStreamTrack; source: MediaStreamAudioSourceNode; analyser: AnalyserNode }>()
-  const samples = new Float32Array(4096)
   const speaker = new Speaker()
-  const listen = (id: string, track: MediaStreamTrack) => {
-    const ear = ears.get(id)
-    if (ear?.track === track) return ear
-    ear?.source.disconnect()
-    const source = context.createMediaStreamSource(new MediaStream([track]))
-    const analyser = new AnalyserNode(context, { fftSize: samples.length })
-    source.connect(analyser)
-    const made = { track, source, analyser }
-    ears.set(id, made)
-    return made
-  }
-  const tick = () => {
-    // Chrome keeps it paused until the person has clicked something.
-    if (context.state === 'suspended') void context.resume()
-    const levels = new Map<string, number>()
-    for (const { id, audio } of guests()) {
-      let db = -120
-      if (audio) {
-        listen(id, audio).analyser.getFloatTimeDomainData(samples)
-        db = 10 * Math.log10(Math.max(samples.reduce((sum, s) => sum + s * s, 0) / samples.length, 1e-12))
-      }
-      levels.set(id, db)
-    }
-    for (const [id, ear] of ears) {
-      if (levels.has(id)) continue
-      ear.source.disconnect()
-      ears.delete(id)
-    }
+  return listen((ears) => {
     const before = speaker.id
-    speaker.hear(levels)
+    void ears.isOn
+    speaker.hear(ears.levels(guests().map((g) => [g.id, g.audio])))
     if (speaker.id !== before) onChange(speaker.id)
-  }
-  const timer = setInterval(tick, TICK_MS)
-  return () => {
-    clearInterval(timer)
-    void context.close()
-  }
+  })
 }
