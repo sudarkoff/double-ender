@@ -54,7 +54,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .icon:disabled { opacity: 0.3; }
 .tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-left: auto; }
 /* Record and stop, as on a camera. */
-.round { flex: none; width: 96px; height: 96px; margin-left: 12px; padding: 7px; border: 5px solid var(--ink); border-radius: 50%; background: transparent; display: grid; place-items: center; }
+.round { flex: none; width: 96px; height: 96px; padding: 7px; border: 5px solid var(--ink); border-radius: 50%; background: transparent; display: grid; place-items: center; }
 .round span { width: 100%; height: 100%; border-radius: 50%; background: var(--red); }
 .round.stop span { width: 46%; height: 46%; border-radius: 6px; }
 [data-tone='recording'] .main { background: #fff; color: var(--burgundy); }
@@ -77,6 +77,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .tile .big { font-size: clamp(40px, 6vw, 80px); font-weight: 800; letter-spacing: -0.035em; }
 /* Among three or more it would cover somebody, so there it is a picture like the others. */
 .tiles:not(:has(> :nth-child(3))) .corner { position: absolute; right: 20px; bottom: 20px; width: 22%; min-width: 150px; aspect-ratio: 16 / 9; box-shadow: 0 0 0 4px var(--bg); }
+/* Record stays where it is when people are added, and away from the small buttons. */
+.beside { flex: 1; display: flex; align-items: center; gap: 32px; }
+.beside .tiles { align-self: stretch; }
+@media (max-width: 800px) { .beside { flex-direction: column; } }
 .preview { aspect-ratio: 16 / 9; }
 
 /* During a take, the pictures get all the room there is. */
@@ -101,7 +105,6 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .title { flex-wrap: nowrap; min-width: 0; }
 .between:has(> .title) { flex-wrap: nowrap; }
 .between > .title ~ * { flex: none; }
-.row > .guests { flex: 1 1 520px; }
 .people { list-style: none; margin: 0; padding: 0; }
 .people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 6px 0; font-size: 19px; }
 .people .name { flex: 0 0 110px; overflow-wrap: anywhere; }

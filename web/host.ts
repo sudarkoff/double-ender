@@ -642,7 +642,7 @@ async function openSession(sessionId: string): Promise<void> {
       title: 'Green room',
       element: h('main', {},
         h('div', { className: 'row between' }, title.element, end),
-        notice, problem.element, tiles, result.element, h('div', { className: 'row' }, people.element, record, stop)),
+        notice, problem.element, h('div', { className: 'beside' }, tiles, record, stop), result.element, people.element),
       update() {
         title.update()
         people.update()

@@ -403,6 +403,15 @@ test('the host adds a guest in the middle of the call, and renames the session b
   await name.press('Enter')
   await expect(line(host, 'Mike')).toContainText('Link copied. Send it to Mike')
   await snap(host, 'green-room-added')
+  // Record is beside the pictures, halfway down, and adding someone didn't move it out of the window.
+  const middle = async (selector: string) => {
+    const box = (await host.locator(selector).boundingBox())!
+    return { x: box.x, right: box.x + box.width, y: box.y + box.height / 2 }
+  }
+  const [record1, tiles] = [await middle('.round:visible'), await middle('.tiles')]
+  expect(record1.x).toBeGreaterThan(tiles.right)
+  expect(Math.abs(record1.y - tiles.y)).toBeLessThan(1)
+  await expect(button(host, 'Record')).toBeInViewport({ ratio: 1 })
   const { guest: mike } = await joinAsGuest('guest-mike', await copied(host))
   await expect(line(host, 'Mike')).toContainText('Ready')
   await expect(host.locator('.tile .who', { hasText: 'Mike' })).toBeVisible()
