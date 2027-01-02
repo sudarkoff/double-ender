@@ -59,13 +59,28 @@ test('names and titles are checked', async () => {
   const good = { title: 't', hostName: 'George', guests: ['Sam'] }
   const bad = [
     { title: ' ' }, { title: 'x'.repeat(201) }, { hostName: '' }, { hostName: 5 }, { guests: 'Sam' }, { guests: ['x'.repeat(81)] },
-    { guests: ['a\nb'] }, { guests: Array(11).fill('Sam') },
+    { guests: ['a\nb'] }, { guests: Array(4).fill('Sam') },
   ]
   for (const over of bad) expect([over, await status(host('', 'POST', { ...good, ...over }))]).toEqual([over, 400])
   expect(await status(host('', 'POST', { ...good, guests: ['  Zoë O’Neil '] }))).toBe(200)
   const { sessionId } = await newSession()
   expect(await status(host(`/${sessionId}/invites`, 'POST', { name: 'Tom' }))).toBe(200)
   expect(await status(host(`/${sessionId}/invites`, 'POST', { name: '' }))).toBe(400)
+})
+
+test('a call has up to three guests, and removing one makes room', async () => {
+  const names = ['Ann', 'Bo', 'Cy']
+  const { sessionId, invites } = await json<{ sessionId: string; invites: { participantId: string }[] }>(host('', 'POST', { title: 't', hostName: 'George', guests: names }))
+  const [ann, bo] = invites.map((i) => `/${sessionId}/invites/${i.participantId}`) as [string, string]
+  const add = () => status(host(`/${sessionId}/invites`, 'POST', { name: 'Di' }))
+  expect(await add()).toBe(409)
+  expect(await status(host(ann))).toBe(200)
+  expect(await status(host(ann, 'DELETE'))).toBe(200)
+  expect(await add()).toBe(200)
+  // Ann would be the fourth now, until someone else goes.
+  expect(await status(host(ann))).toBe(409)
+  expect(await status(host(bo, 'DELETE'))).toBe(200)
+  expect(await status(host(ann))).toBe(200)
 })
 
 test('the list is newest first and drops deleted sessions', async () => {

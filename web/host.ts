@@ -1,12 +1,13 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
-import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
+import { MAX_GUESTS, type Person, type PersonStats, type SessionState, type Summary } from '../src/shared/protocol.ts'
 import { isSupported } from './lib/browser.ts'
 import { Call } from './lib/call.ts'
 import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, takeStatus, timeText, totalLength, TROUBLES } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
 import { TimeLeft } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, takeScreen, unsupported } from './lib/screens.ts'
+import { watchSpeaker } from './lib/speaker.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
 
 interface Invite {
@@ -131,7 +132,7 @@ function newSession(): Screen {
     } catch (error) {
       console.error(error)
       setText(notice, error instanceof HttpError && error.status === 400
-        ? 'Check the names. There can be up to 10 guests, with up to 80 letters each.'
+        ? `Check the names. There can be up to ${MAX_GUESTS} guests, with up to 80 letters each.`
         : 'We can’t reach the server. Check your connection and try again.')
       create.disabled = false
     }
@@ -402,33 +403,67 @@ async function openSession(sessionId: string): Promise<void> {
       call.command('stop')
       setText(stop, 'Stopping')
     }
-    let side = localStorage.getItem('view') === 'side'
-    const view = (text: string, isSide: boolean) => {
-      const button = h('button', { type: 'button' }, text)
-      button.onclick = () => {
-        side = isSide
-        localStorage.setItem('view', side ? 'side' : 'large')
-        render()
+    /** Two buttons of which one is on. This computer remembers which. */
+    const choose = (key: string, first: [id: string, text: string], second: [id: string, text: string]) => {
+      let chosen = localStorage.getItem(key) === second[0] ? second[0] : first[0]
+      const buttons = [first, second].map(([id, text]) => {
+        const button = h('button', { type: 'button' }, text)
+        button.onclick = () => {
+          chosen = id
+          localStorage.setItem(key, id)
+          render()
+        }
+        return { id, button }
+      })
+      return {
+        element: h('div', { className: 'switch', role: 'group', label: 'View' }, ...buttons.map((b) => b.button)),
+        get chosen() {
+          return chosen
+        },
+        update(isShown: boolean) {
+          this.element.hidden = !isShown
+          for (const { id, button } of buttons) button.setAttribute('aria-pressed', String(id === chosen))
+        },
       }
-      return button
     }
     const names = guests().filter((g) => g.connected)
-    const large = view(names.length === 1 ? `${names[0]!.name} large` : 'Guests large', false)
-    const beside = view('Side by side', true)
-    const screen = takeScreen(guests().length > 0 && h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), stop)
+    const pairView = choose('view', ['large', names.length === 1 ? `${names[0]!.name} large` : 'Guest large'], ['side', 'Side by side'])
+    const groupView = choose('group-view', ['grid', 'Grid'], ['speaker', 'Speaker'])
+    const screen = takeScreen(pairView.element, groupView.element, stop)
+    const tiles = new Map<string, HTMLElement>()
+    let speaker: string | undefined
+    let stopListening: (() => void) | undefined
+    const enlarge = () => screen.enlarge(stopListening && speaker ? tiles.get(speaker) : undefined)
+    /** Listens only while it is needed. */
+    const follow = (isOn: boolean) => {
+      if (isOn === Boolean(stopListening)) return
+      stopListening?.()
+      stopListening = isOn ? watchSpeaker(
+        () => guests().filter((g) => g.connected).map((g) => call.live.others.get(g.id) ?? { id: g.id, video: null, audio: null }),
+        (id) => {
+          speaker = id
+          enlarge()
+        }) : undefined
+    }
     return {
       tone: 'recording',
       title: 'Recording',
       element: screen.element,
       update() {
-        large.setAttribute('aria-pressed', String(!side))
-        beside.setAttribute('aria-pressed', String(side))
         const others = guests().filter((g) => g.connected)
-        screen.showTiles(`${side} ${peopleKey(others, call.live)}`, () => {
-          const mine = selfTile(me()?.name ?? 'You', call, side || others.length === 0 ? '' : 'corner')
+        const isGroup = others.length > 1
+        pairView.update(!isGroup && guests().length > 0)
+        groupView.update(isGroup)
+        const isBeside = pairView.chosen === 'side' && !isGroup
+        screen.showTiles(`${isBeside} ${peopleKey(others, call.live)}`, () => {
+          const mine = selfTile(me()?.name ?? 'You', call, isBeside || others.length === 0 ? '' : 'corner')
+          tiles.clear()
           const theirs = others.map((g) => otherTile(g, call.live))
-          return side ? [mine, ...theirs] : [...theirs, mine]
+          others.forEach((g, i) => tiles.set(g.id, theirs[i]!))
+          return isBeside ? [mine, ...theirs] : [...theirs, mine]
         })
+        follow(isGroup && groupView.chosen === 'speaker')
+        enlarge()
         const { line, problems } = call.state ? takeStatus(call.state, call.clock.now()) : { line: '', problems: [] }
         // While offline, what the server last said about people is old.
         screen.update(call, call.online ? line : '', [
@@ -436,7 +471,10 @@ async function openSession(sessionId: string): Promise<void> {
           ...(call.online ? problems : [call.trouble ? TROUBLES[call.trouble] : '']),
         ])
       },
-      close: screen.close,
+      close() {
+        follow(false)
+        screen.close()
+      },
     }
   }
 

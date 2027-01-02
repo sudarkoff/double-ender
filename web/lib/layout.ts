@@ -7,3 +7,10 @@ export function bestColumns(count: number, width: number, height: number): numbe
   }
   return best.columns
 }
+
+export const GAP = 4
+
+/** How high the row of this many small pictures below a large one is. */
+export function rowHeight(count: number, width: number, height: number): number {
+  return Math.max(0, Math.floor(Math.min(height * 0.22, (((width - GAP * (count - 1)) / count) * 9) / 16)))
+}

@@ -56,7 +56,7 @@ It asks for an address, your email address and a Cloudflare token, and gives you
 ## What it does
 
 - **Records at the source.** Each browser records its own camera and microphone, so a bad connection hurts the call but not the recording.
-- **Keeps everyone separate.** Each camera and each microphone gets its own track, with nothing added: no watermarks, names or timestamps. The **Side by side** button changes only what the host sees on screen, not what is recorded.
+- **Keeps everyone separate.** Each camera and each microphone gets its own track, with nothing added: no watermarks, names or timestamps. The view buttons, such as **Side by side** and **Speaker**, change only what the host sees on screen, not what is recorded.
 - **Saves to disk first.** Every few seconds of the recording are saved on that person's computer, then uploaded during the call.
 - **Picks up where it left off.** After a crash or a lost connection, opening the same link uploads whatever is missing.
 - **Tells your agent when it's ready.** When a recording is complete, a manifest appears in storage. It lists every file and when each one started, so your agent can line them up.
@@ -71,6 +71,7 @@ Guests open a link. They don't install anything or create an account.
 
 - **Phones, tablets and Firefox don't work.** Everyone needs a computer with an up-to-date Chrome or Edge, or Safari 26 or later on a Mac. Windows isn't tested yet.
 - **Video is 1080p at 30 frames a second**, or whatever less the camera gives. There's no 4K yet.
+- **A call has up to three guests.** That's as many as it has been tested with.
 - **There's no hosted version.** You run it on your own Cloudflare account. That being said, if you'd pay for a service like this, tell us how much: [support@unleashyour.tech](mailto:support@unleashyour.tech).
 
 ### Two people on one computer
