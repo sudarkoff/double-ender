@@ -586,14 +586,17 @@ async function openSession(sessionId: string): Promise<void> {
     const tiles = h('div', { className: 'tiles' })
     const showTiles = keyed(tiles)
     const [title, people, notice] = [sessionTitle('div'), peopleList(), offline()]
-    const record = h('button', { type: 'button', className: 'main record huge' }, 'Record')
+    const record = h('button', { type: 'button', className: 'round', label: 'Record', title: 'Record' }, h('span'))
     const result = band()
     record.onclick = () => {
       // Nobody may hear it in the recording.
       result.stop()
       call.command('start')
     }
-    const stop = action('Stop', 'main huge', () => call.command('stop'), console.error)
+    const stop = action('', 'round stop', () => call.command('stop'), console.error)
+    stop.append(h('span'))
+    stop.title = 'Stop'
+    stop.setAttribute('aria-label', 'Stop')
     const problem = notRecording(call)
     const end = action('End the call', 'quiet', () => call.command('end'), console.error)
     return {

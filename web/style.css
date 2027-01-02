@@ -53,8 +53,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon:disabled { opacity: 0.3; }
 .tools { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
-.huge { min-height: 88px; padding: 0 56px; font-size: 32px; }
-.record { background: var(--red); }
+/* Record and stop, as on a camera. */
+.round { flex: none; width: 96px; height: 96px; margin-left: 12px; padding: 7px; border: 5px solid var(--ink); border-radius: 50%; background: transparent; display: grid; place-items: center; }
+.round span { width: 100%; height: 100%; border-radius: 50%; background: var(--red); }
+.round.stop span { width: 46%; height: 46%; border-radius: 6px; }
 [data-tone='recording'] .main { background: #fff; color: var(--burgundy); }
 [data-tone='done'] .main { background: #fff; color: var(--green); }
 
