@@ -83,6 +83,19 @@ test('what was wrong before a reload is over, as far as anyone knows', async () 
   expect((await george.state()).moments).toMatchObject([{ isOpen: false }])
 })
 
+test('a microphone that starts just after the camera says nothing about the picture', async () => {
+  const { george, sam, takeId, session, sessionId, guest } = await inTake()
+  const track = { ...micTrack, sessionId, takeId, participantId: guest.participantId }
+  const cam = { ...track, trackId: 'cam', kind: 'cam' as const, startedAtMs: 99_990 }
+  await session.registerTrack(guest, cam)
+  await session.registerTrack(guest, track)
+  sam.send({ type: 'found', takeId, trackId: 'cam', found: [{ ...distorted, kind: 'black' }] })
+  await sam.state()
+  expect((await george.state()).moments).toMatchObject([{ kind: 'black', isOpen: true }])
+  await session.registerTrack(guest, { ...cam, trackId: 'cam-2', startedAtMs: 120_000 })
+  expect((await george.state()).moments).toMatchObject([{ isOpen: false }])
+})
+
 test('the host is told when a camera or microphone is missing from the last take', async () => {
   const { george, sam, takeId, session, sessionId, guest } = await inTake()
   const track = { ...micTrack, sessionId, takeId, participantId: guest.participantId }

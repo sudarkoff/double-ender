@@ -100,3 +100,59 @@ test('a guest’s camera dies in the take: the host is never told that they can 
   await expect(host.locator('.band')).toContainText('Stay on the call')
   expect(said.filter((text) => /goodbye|everything/.test(text))).toEqual([])
 })
+
+test('a guest’s camera goes black, and later out of focus: the host hears about the first at once and about both after Stop', async () => {
+  const { host, guest } = await startCall(async (browser) => {
+    await browser.addInitScript(() => {
+      if (!location.pathname.startsWith('/guest')) return
+      const view = Object.assign(window, { view: 'normal' })
+      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await original(constraints)
+        const canvas = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 })
+        const context = canvas.getContext('2d')!
+        const scene = new OffscreenCanvas(1920, 1080)
+        const pen = scene.getContext('2d')!
+        for (let i = 0; i < 9000; i++) {
+          pen.fillStyle = `hsl(${(i * 47) % 360} 40% ${30 + ((i * 31) % 50)}%)`
+          pen.fillRect((i * 7919) % 1920, (i * 104_729) % 1080, 30, 20)
+        }
+        const soft = new OffscreenCanvas(1920, 1080)
+        Object.assign(soft.getContext('2d')!, { filter: 'blur(8px)' }).drawImage(scene, 0, 0)
+        setInterval(() => {
+          const x = (performance.now() / 20) % 200
+          context.fillRect(0, 0, 1920, 1080)
+          if (view.view !== 'black') context.drawImage(view.view === 'soft' ? soft : scene, -x, 0, 2120, 1080)
+        }, 1000 / 30)
+        return new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...stream.getAudioTracks()])
+      }
+    })
+  })
+  const show = (view: string) => guest.evaluate((v) => Object.assign(window, { view: v }), view)
+  await record(host, guest)
+  await host.waitForTimeout(36 * SECONDS)
+  await expect(host.getByText(/to check after Stop/)).toHaveCount(0)
+  await show('black')
+  const warning = host.getByText('Sam’s picture is black. Ask them to check their camera.')
+  await expect(warning).toBeVisible({ timeout: 25_000 })
+  await snap(host, 'host-black')
+  await show('normal')
+  await expect(warning).toBeHidden({ timeout: 15_000 })
+  await show('soft')
+  await expect(host.getByText('2 moments to check after Stop')).toBeVisible({ timeout: 45_000 })
+  // It is no reason to interrupt anyone.
+  await expect(host.getByText(/focus/)).toHaveCount(0)
+  await button(host, 'Stop').click()
+  const band = host.locator('.band')
+  await expect(band).toContainText(/Sam’s recorded picture is black for \d+ seconds/)
+  await expect(band).toContainText(/Sam’s recorded picture is out of focus for \d+ seconds/)
+  await expect(band.getByRole('button', { name: 'Play' })).toHaveCount(0)
+  await snap(host, 'host-band-picture')
+  await expect(guest.getByText(/focus|black/)).toHaveCount(0)
+  for (const left of [1, 0]) {
+    await button(host, 'It’s fine').first().click()
+    await expect(button(host, 'It’s fine')).toHaveCount(left)
+  }
+  await expect(band).toContainText('You have everything', { timeout: 30_000 })
+  await end(host, guest)
+})

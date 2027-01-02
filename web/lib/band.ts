@@ -88,6 +88,14 @@ export function momentText({ kind, seconds }: Moment, { name, role }: Pick<Perso
       return `${whose} recorded sound is distorted for ${howLong}`
     case 'quiet':
       return `${whose} recorded sound is far too quiet for ${howLong}`
+    case 'black':
+      return `${whose} recorded picture is black for ${howLong}`
+    case 'frozen':
+      return `${whose} recorded picture is frozen for ${howLong}`
+    case 'blurred':
+      return `${whose} recorded picture is out of focus for ${howLong}`
+    case 'dark':
+      return `${whose} recorded picture is much darker than at the start for ${howLong}`
   }
 }
 

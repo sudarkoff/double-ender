@@ -7,6 +7,7 @@ import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
 import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
+import { Eyes } from './eyes.ts'
 import { Producer } from './producer.ts'
 import { Strain, watchProcessor } from './strain.ts'
 import { Standstill, TimeLeft } from './progress.ts'
@@ -59,6 +60,7 @@ export class Call {
   readonly #follower: Follower
   readonly #levels = new LiveLevels()
   readonly #producer: Producer
+  readonly #eyes: Eyes
   /** Takes this computer recorded in and is still looking at. */
   readonly #checking = new Map<string, Promise<void>>()
   /** Takes that it couldn't look at in full. The host is never told that they are fine. */
@@ -98,6 +100,10 @@ export class Call {
         this.#giveWay()
       },
     })
+    this.#eyes = new Eyes({
+      onFound: (takeId, trackId, found) => this.#socket?.reportFound(takeId, trackId, found),
+      isStruggling: () => this.#strain?.isSmall ?? false,
+    })
     this.#recorder = new Recorder({
       store,
       transport: httpTransport({ base: '', secret: (track) => secretOf(track.participantId) }),
@@ -118,6 +124,7 @@ export class Call {
       },
       onPiece: (track, chunk, bytes) => {
         if (track.kind === 'mic') this.#producer.add(track, chunk, bytes)
+        else this.#eyes.add(track, chunk, bytes)
       },
       onTakeDone: (sessionId, takeId) => {
         // All of it is in, so what went wrong on the way no longer matters.
@@ -369,7 +376,7 @@ export class Call {
 
   #finishChecks(takeId: string): void {
     this.#levels.stop()
-    const work: Promise<void> = this.#producer.finish(takeId).then((isAll) => {
+    const work: Promise<void> = Promise.all([this.#producer.finish(takeId), this.#eyes.finish(takeId)]).then(([isAll]) => {
       if (!isAll) this.#unchecked.add(takeId)
       if (this.#checking.get(takeId) === work) this.#checking.delete(takeId)
       this.#tellChecked()

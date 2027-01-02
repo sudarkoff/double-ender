@@ -157,6 +157,14 @@ describe('warnings during a take', () => {
     expect(warningText({ kind: 'struggling' }, george)).toBe('Your computer is struggling. Close other apps or plug in the charger.')
   })
 
+  test('a lost picture comes before sound that is only bad', () => {
+    const warnings = new Warnings()
+    expect(warnings.pick([quiet], 0)?.kind).toBe('quiet')
+    expect(warnings.pick([quiet, moment({ id: 'b', kind: 'black', isOpen: true })], 1000)?.kind).toBe('black')
+    expect(warningText({ kind: 'black' }, sam)).toBe('Sam’s picture is black. Ask them to check their camera.')
+    expect(warningText({ kind: 'frozen' }, george)).toBe('Your picture is frozen. Reload this page.')
+  })
+
   test('it says what to do', () => {
     expect(warningText(moment(), sam)).toBe('Sam’s microphone is distorting. Ask them to move back a little.')
     expect(warningText(moment(), george)).toBe('Your microphone is distorting. Move back a little.')

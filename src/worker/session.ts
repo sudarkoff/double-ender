@@ -680,7 +680,7 @@ export class Session extends DurableObject<Env> {
         // After a reload there is a new track, and nobody will say any more that what was wrong with the old one is over.
         `SELECT m.*, EXISTS (
            SELECT 1 FROM tracks old JOIN tracks new ON new.take_id = old.take_id AND new.participant_id = old.participant_id
-           WHERE old.id = m.track_id AND new.kind = 'mic' AND new.started_at_ms > old.started_at_ms
+           WHERE old.id = m.track_id AND new.kind = old.kind AND new.started_at_ms > old.started_at_ms
          ) AS is_over FROM moments m`)
       .toArray()
       .map((m) => {

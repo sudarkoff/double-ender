@@ -5,10 +5,10 @@ const QUIET_MS = 5 * 60_000
 export type Warning = Pick<Moment, 'participantId' | 'isOpen' | 'isSerious' | 'isFine'> & { kind: Found['kind'] | 'struggling' }
 
 /** What spoils the most comes first. */
-const ORDER: Warning['kind'][] = ['unreadable', 'silent', 'distorted', 'quiet', 'struggling']
+const ORDER: Warning['kind'][] = ['unreadable', 'silent', 'black', 'frozen', 'distorted', 'quiet', 'blurred', 'dark', 'struggling']
 
 /** Nothing of it can be used, so it can't wait until another warning was read. */
-const isLost = ({ kind }: Pick<Warning, 'kind'>) => kind === 'unreadable' || kind === 'silent'
+const isLost = ({ kind }: Pick<Warning, 'kind'>) => ['unreadable', 'silent', 'black', 'frozen'].includes(kind)
 
 const keyOf = (m: Warning) => `${m.participantId} ${m.kind}`
 
@@ -49,6 +49,14 @@ export function warningText({ kind }: Pick<Warning, 'kind'>, { name, role }: Pic
       return `${whose} sound isn’t being saved, though the microphone works. Stop and record a new take.`
     case 'distorted':
       return `${whose} microphone is distorting. ${isMe ? 'Move' : 'Ask them to move'} back a little.`
+    case 'black':
+      return `${whose} picture is black. ${isMe ? 'Check your' : 'Ask them to check their'} camera.`
+    case 'frozen':
+      return `${whose} picture is frozen. ${isMe ? 'Reload this' : 'Ask them to reload the'} page.`
+    case 'blurred':
+      return `${whose} picture is out of focus. ${isMe ? 'Check your' : 'Ask them to check their'} camera.`
+    case 'dark':
+      return `${whose} picture is much darker than before. ${isMe ? 'Check your' : 'Ask them to check their'} light.`
     case 'struggling':
       return `${whose} computer is struggling. ${isMe ? 'Close' : 'Ask them to close'} other apps or plug in the charger.`
     case 'quiet':
