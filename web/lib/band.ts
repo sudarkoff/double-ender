@@ -19,7 +19,7 @@ export function bandFor(state: SessionState, minutesLeft: (person: Person) => nu
   const stay = guests.length > 0 ? 'Stay on the call' : 'Check this take'
 
   const moments = state.moments.filter((m) => !m.isFine)
-  if (moments.length > 0) return { tone: 'bad', title: stay, text: `Check this${before}. To redo it, press Record.`, moments }
+  if (moments.length > 0) return { tone: 'bad', title: stay, text: `${moments.some(canPlay) ? 'Listen to this' : 'Record that part again'}${before}.`, moments }
   if (last.status === 'partial') {
     const what = last.missingSeconds > 0 ? `${take} is missing ${missingText(last.missingSeconds)}` : `A camera or microphone stopped before ${take.toLowerCase()} was over`
     return { tone: 'bad', title: stay, text: `${what}. Record that part again${before}.`, moments }

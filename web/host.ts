@@ -31,6 +31,8 @@ class HttpError extends Error {
 const LEAD_MS = 10_000
 /** Nobody needs to hear more of it. */
 const CLIP_MS = 20_000
+/** The check after Stop is only mentioned if it takes longer. */
+const BUSY_MS = 2000
 
 const stage = new Stage()
 /** Cloudflare Access no longer knows this browser. */
@@ -399,6 +401,7 @@ async function openSession(sessionId: string): Promise<void> {
     /** The clip that plays, is loading, or couldn't be had. */
     let clip: { id: string; everyone: boolean; is: 'loading' | 'playing' | 'late' | 'failed' } | undefined
     let stopClip = () => {}
+    let busySinceMs: number | undefined
     /** Counts up, so that a clip that loads too late is told from the one that is wanted. */
     let turn = 0
     const say = (is?: typeof clip) => {
@@ -447,8 +450,10 @@ async function openSession(sessionId: string): Promise<void> {
       update(): boolean {
         const state = call.state!
         const now = bandFor(state, minutesLeft)
-        element.hidden = !now
-        if (!now) return false
+        busySinceMs = now?.tone === 'busy' ? (busySinceMs ?? performance.now()) : undefined
+        // It is mostly over before anyone could read it.
+        element.hidden = !now || (busySinceMs !== undefined && performance.now() - busySinceMs < BUSY_MS)
+        if (!now || element.hidden) return false
         element.dataset.tone = now.tone
         const isEnd = now.tone === 'good' || now.tone === 'wait'
         const startedAtMs = state.takes.at(-1)!.startedAtMs

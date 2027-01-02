@@ -54,9 +54,10 @@ describe('after Stop', () => {
   })
 
   test('something needs the host’s ears, until they say it is fine', () => {
-    expect(show({ moments: [moment()] })).toEqual(['bad', 'Stay on the call', 'Check this before Sam goes. To redo it, press Record.'])
-    expect(show({ moments: [moment()], people: [george, sam, person('Ana')] })![2]).toBe('Check this before anyone leaves. To redo it, press Record.')
-    expect(show({ moments: [moment()], people: [george] })).toEqual(['bad', 'Check this take', 'Check this. To redo it, press Record.'])
+    expect(show({ moments: [moment()] })).toEqual(['bad', 'Stay on the call', 'Listen to this before Sam goes.'])
+    expect(show({ moments: [moment()], people: [george, sam, person('Ana')] })![2]).toBe('Listen to this before anyone leaves.')
+    expect(show({ moments: [moment()], people: [george] })).toEqual(['bad', 'Check this take', 'Listen to this.'])
+    expect(show({ moments: [moment({ kind: 'silent' })] })![2]).toBe('Record that part again before Sam goes.')
     expect(show({ moments: [moment({ isFine: true })] })![0]).toBe('good')
   })
 

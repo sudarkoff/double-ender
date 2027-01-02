@@ -6,7 +6,7 @@
 
 **Architecture:** Each computer opens every saved piece of its own microphone track and measures it. What it finds goes to the session over the socket, and only the host is told. The host's page turns it into one warning during a take, and one band after it. Problem moments can be played for the host alone, or for everyone through the call.
 
-**Spec:** the double-ender design "the producer", steps 2 and 3 of its list of giving way included. Picture checks and shrinking the call come later.
+**Spec:** the double-ender design "the producer". Of its list of giving way, only putting off checks is in here. Picture checks and shrinking the call come later.
 
 ## Global Constraints
 
@@ -42,13 +42,13 @@ If more than 2 pieces wait, all but the newest are put off and read from the dis
 
 ## Tasks
 
-- [ ] 1. `src/recorder/webm.ts`: `readBlocks(bytes)` and `buildWebm(header, blocks)`
-- [ ] 2. `web/lib/sound.ts`: `measure(channels, rate)` and `openPiece(header, bytes)`; `web/lib/judge.ts`: `SoundJudge`
-- [ ] 3. `web/lib/producer.ts`: `Producer`, the queue that gives way; `onPiece` in the recorder; wired into `Call`; `web/lib/ears.ts` shared with the Speaker view
-- [ ] 4. Protocol, session tables, `moments` and `checked` in the state, `fine`
-- [ ] 5. `clip` and `pieces` for the host; `web/lib/clip.ts`; `LiveCall.useSound`
-- [ ] 6. `web/lib/warnings.ts`, `web/lib/band.ts`, and the host's screens
-- [ ] 7. Browser tests, README
+- [x] 1. `src/recorder/webm.ts`: `readBlocks(bytes)` and `buildWebm(header, blocks)`
+- [x] 2. `web/lib/sound.ts`: `measure(channels, rate)` and `openPiece(header, bytes)`; `web/lib/judge.ts`: `SoundJudge`
+- [x] 3. `web/lib/producer.ts`: `Producer`, the queue that gives way; `onPiece` in the recorder; wired into `Call`; `web/lib/ears.ts` shared with the Speaker view
+- [x] 4. Protocol, session tables, `moments` and `checked` in the state, `fine`
+- [x] 5. `clip` and `pieces` for the host; `web/lib/clip.ts`; `LiveCall.useSound`
+- [x] 6. `web/lib/warnings.ts`, `web/lib/band.ts`, and the host's screens
+- [x] 7. Browser tests, README
 
 ## Review Focus
 
