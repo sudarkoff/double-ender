@@ -1,5 +1,8 @@
 import type { Alert } from '../recorder/types.ts'
 
+/** As many as the tests cover. */
+export const MAX_GUESTS = 3
+
 export const CONSENT = {
   version: 1,
   text: 'I agree to be recorded. My audio and video will be saved on this computer, uploaded to the host, and may also be recorded from the call as a backup. It may be edited and published as part of a podcast.',

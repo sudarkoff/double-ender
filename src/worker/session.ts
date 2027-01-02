@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { TrackRecord } from '../recorder/types.ts'
-import { CLOSED, type Command, CONSENT, type Person, type PersonStats, type Picture, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
+import { CLOSED, type Command, CONSENT, MAX_GUESTS, type Person, type PersonStats, type Picture, PROTOCOL, type SessionState, type Summary, type TakeSummary, type ToBrowser, type Trouble } from '../shared/protocol.ts'
 import type { Env } from './env.ts'
 import { readMessage } from './message.ts'
 import { Room } from './room.ts'
@@ -198,6 +198,7 @@ export class Session extends DurableObject<Env> {
     const hash = await sha256(token)
     const session = this.#session()
     if (!session.ok) return session
+    if (this.#isFull()) return refuse(409)
     const participantId = `p_${random()}`
     this.#sql.exec("INSERT INTO participants (id, role, name, invite_hash) VALUES (?, 'guest', ?, ?)", participantId, name, hash)
     this.#broadcast()
@@ -207,7 +208,9 @@ export class Session extends DurableObject<Env> {
   /** Makes a new link for a guest. The old one stops working. */
   async renewInvite(participantId: string): Promise<Answer<{ token: string }>> {
     const token = random()
-    const changed = this.#setInvite(participantId, await sha256(token))
+    const hash = await sha256(token)
+    if (this.#isFull(participantId)) return refuse(409)
+    const changed = this.#setInvite(participantId, hash)
     if (!changed.ok) return changed
     this.#broadcast('host')
     return { ok: true, token }
@@ -716,6 +719,11 @@ export class Session extends DurableObject<Env> {
       "INSERT INTO secrets SELECT ?, id, role = 'guest' AND invite_hash IS NULL FROM participants WHERE id = ?", await sha256(secret), participantId,
     )
     return { ok: true, participantId, secret }
+  }
+
+  /** Whether there is no room for this guest, or for a new one. */
+  #isFull(participantId = ''): boolean {
+    return this.#sql.exec('SELECT 1 FROM participants WHERE invite_hash IS NOT NULL AND id != ?', participantId).toArray().length >= MAX_GUESTS
   }
 
   #setInvite(participantId: string, hash: string | null): Answer {

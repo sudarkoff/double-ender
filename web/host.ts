@@ -1,6 +1,6 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
-import type { Person, PersonStats, SessionState, Summary } from '../src/shared/protocol.ts'
+import { MAX_GUESTS, type Person, type PersonStats, type SessionState, type Summary } from '../src/shared/protocol.ts'
 import { isSupported } from './lib/browser.ts'
 import { Call } from './lib/call.ts'
 import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, takeStatus, timeText, totalLength, TROUBLES } from './lib/describe.ts'
@@ -131,7 +131,7 @@ function newSession(): Screen {
     } catch (error) {
       console.error(error)
       setText(notice, error instanceof HttpError && error.status === 400
-        ? 'Check the names. There can be up to 10 guests, with up to 80 letters each.'
+        ? `Check the names. There can be up to ${MAX_GUESTS} guests, with up to 80 letters each.`
         : 'We can’t reach the server. Check your connection and try again.')
       create.disabled = false
     }
@@ -415,7 +415,8 @@ async function openSession(sessionId: string): Promise<void> {
     const names = guests().filter((g) => g.connected)
     const large = view(names.length === 1 ? `${names[0]!.name} large` : 'Guests large', false)
     const beside = view('Side by side', true)
-    const screen = takeScreen(guests().length > 0 && h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside), stop)
+    const choice = h('div', { className: 'switch', role: 'group', label: 'View' }, large, beside)
+    const screen = takeScreen(guests().length > 0 && choice, stop)
     return {
       tone: 'recording',
       title: 'Recording',
@@ -424,10 +425,13 @@ async function openSession(sessionId: string): Promise<void> {
         large.setAttribute('aria-pressed', String(!side))
         beside.setAttribute('aria-pressed', String(side))
         const others = guests().filter((g) => g.connected)
-        screen.showTiles(`${side} ${peopleKey(others, call.live)}`, () => {
-          const mine = selfTile(me()?.name ?? 'You', call, side || others.length === 0 ? '' : 'corner')
+        // In a group, everyone has the same size anyway.
+        choice.hidden = others.length > 1
+        const isBeside = side && !choice.hidden
+        screen.showTiles(`${isBeside} ${peopleKey(others, call.live)}`, () => {
+          const mine = selfTile(me()?.name ?? 'You', call, isBeside || others.length === 0 ? '' : 'corner')
           const theirs = others.map((g) => otherTile(g, call.live))
-          return side ? [mine, ...theirs] : [...theirs, mine]
+          return isBeside ? [mine, ...theirs] : [...theirs, mine]
         })
         const { line, problems } = call.state ? takeStatus(call.state, call.clock.now()) : { line: '', problems: [] }
         // While offline, what the server last said about people is old.

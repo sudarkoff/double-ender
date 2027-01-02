@@ -1,11 +1,11 @@
 import { requireHost } from './access.ts'
 import type { Env } from './env.ts'
 import { accept, bearer, check, HttpError, ID, readJson, readRecord, readText } from './http.ts'
+import { MAX_GUESTS } from '../shared/protocol.ts'
 
 export { Library } from './library.ts'
 export { Session } from './session.ts'
 
-const MAX_GUESTS = 10
 const TOKEN = /^([A-Za-z0-9_-]{1,64})\.([0-9a-f]{32})$/
 
 const MAX_CHUNK = 20 * 1024 * 1024

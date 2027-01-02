@@ -110,6 +110,16 @@ test('three guests all see and hear each other', async () => {
   }
   await snap(host, 'call-host-three')
   await snap(guests[0]!, 'call-guest-three')
+  await button(host, 'Record').click()
+  await heading(host, 'Recording')
+  // The switch only makes sense with one guest.
+  await expect(button(host, 'Side by side')).toBeHidden()
+  await expect(host.locator('.tile')).toHaveCount(4)
+  await button(guests[0]!, 'Full screen').waitFor()
+  await guests[1]!.close()
+  await guests[2]!.close()
+  await expect(button(host, 'Side by side')).toBeVisible({ timeout: 45_000 })
+  await button(host, 'Stop').click()
 })
 
 test('the call comes back by itself after 20 seconds without a network', async () => {

@@ -71,6 +71,7 @@ Guests open a link. They don't install anything or create an account.
 
 - **Phones, tablets and Firefox don't work.** Everyone needs a computer with an up-to-date Chrome or Edge, or Safari 26 or later on a Mac. Windows isn't tested yet.
 - **Video is 1080p at 30 frames a second**, or whatever less the camera gives. There's no 4K yet.
+- **A call has up to three guests.** That's as many as it has been tested with.
 - **There's no hosted version.** You run it on your own Cloudflare account. That being said, if you'd pay for a service like this, tell us how much: [support@unleashyour.tech](mailto:support@unleashyour.tech).
 
 ### Two people on one computer
