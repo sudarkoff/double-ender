@@ -1,5 +1,5 @@
 /** The boxes of a recording in pieces, with a sound and a picture track, as Chrome and Safari write them. */
-const u32 = (n: number) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n])
+export const u32 = (n: number) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n])
 const text = (s: string) => new TextEncoder().encode(s)
 
 export function file(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
@@ -11,7 +11,7 @@ export function file(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   }
   return all
 }
-const box = (type: string, ...parts: Uint8Array[]) => {
+export const box = (type: string, ...parts: Uint8Array[]) => {
   const content = file(...parts)
   return file(u32(content.length + 8), text(type), content)
 }

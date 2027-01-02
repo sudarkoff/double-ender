@@ -7,7 +7,9 @@ import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
 import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
+import { Eyes } from './eyes.ts'
 import { Producer } from './producer.ts'
+import { Strain, watchProcessor } from './strain.ts'
 import { Standstill, TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
@@ -58,10 +60,16 @@ export class Call {
   readonly #follower: Follower
   readonly #levels = new LiveLevels()
   readonly #producer: Producer
+  readonly #eyes: Eyes
   /** Takes this computer recorded in and is still looking at. */
   readonly #checking = new Map<string, Promise<void>>()
   /** Takes that it couldn't look at in full. The host is never told that they are fine. */
   readonly #unchecked = new Set<string>()
+  /** How this computer copes with the running take. */
+  #strain: Strain | undefined
+  #stopProcessor = () => {}
+  /** What the host was last told of it. */
+  #wasHarmed = false
   readonly #onChange: () => void
   #socket: SessionSocket | undefined
   #most = 0
@@ -87,6 +95,14 @@ export class Call {
       read: (trackId, seq) => store.bytes(trackId, seq),
       live: (from, to) => this.#levels.between(from, to),
       onFound: (takeId, trackId, found) => this.#socket?.reportFound(takeId, trackId, found),
+      onBehind: () => {
+        this.#strain?.fellBehind(this.clock.local())
+        this.#giveWay()
+      },
+    })
+    this.#eyes = new Eyes({
+      onFound: (takeId, trackId, found) => this.#socket?.reportFound(takeId, trackId, found),
+      isStruggling: () => this.#strain?.isSmall ?? false,
     })
     this.#recorder = new Recorder({
       store,
@@ -101,8 +117,14 @@ export class Call {
         this.#isSlow = isSlow && this.takeId !== null
         this.#tellTrouble()
       },
+      onRate: (perSecond) => {
+        this.#strain?.addRate(perSecond, this.clock.local())
+        this.#giveWay()
+        this.#askCall()
+      },
       onPiece: (track, chunk, bytes) => {
         if (track.kind === 'mic') this.#producer.add(track, chunk, bytes)
+        else this.#eyes.add(track, chunk, bytes)
       },
       onTakeDone: (sessionId, takeId) => {
         // All of it is in, so what went wrong on the way no longer matters.
@@ -131,6 +153,7 @@ export class Call {
         if (this.takeId) this.#finishChecks(this.takeId)
         this.takeId = takeId
         if (takeId) this.#listen()
+        this.#watchStrain(takeId !== null)
         this.#isSlow = false
         this.#tellTrouble()
         if (takeId) this.#setTrouble(null)
@@ -317,13 +340,43 @@ export class Call {
     }
   }
 
+  #watchStrain(isRecording: boolean): void {
+    this.#stopProcessor()
+    this.#stopProcessor = () => {}
+    this.#strain = undefined
+    if (isRecording) {
+      const strain = (this.#strain = new Strain())
+      try {
+        this.#stopProcessor = watchProcessor(() => strain.isBusy(this.clock.local()))
+      } catch (error) {
+        console.warn(error)
+      }
+    }
+    this.live.shrink(false)
+  }
+
+  /** Makes the call easier for this computer, and lets the host know if that isn't enough. */
+  #giveWay(): void {
+    const strain = this.#strain
+    if (!strain) return
+    strain.tick(this.clock.local())
+    this.live.shrink(strain.isSmall)
+    if (strain.isHarmed !== this.#wasHarmed) this.#tellTrouble()
+  }
+
+  /** Whether the call finds the processor busy, which only matters once its picture is small. */
+  #askCall(): void {
+    const strain = this.#strain
+    if (strain?.isSmall) void this.live.isHeldBack().then((isHeldBack) => isHeldBack && strain.isBusy(this.clock.local())).catch(console.warn)
+  }
+
   get #isAlone(): boolean {
     return this.state?.people.filter((p) => p.connected).length === 1
   }
 
   #finishChecks(takeId: string): void {
     this.#levels.stop()
-    const work: Promise<void> = this.#producer.finish(takeId).then((isAll) => {
+    const work: Promise<void> = Promise.all([this.#producer.finish(takeId), this.#eyes.finish(takeId)]).then(([isAll]) => {
       if (!isAll) this.#unchecked.add(takeId)
       if (this.#checking.get(takeId) === work) this.#checking.delete(takeId)
       this.#tellChecked()
@@ -433,7 +486,9 @@ export class Call {
   }
 
   #tellTrouble(): void {
-    this.#socket?.setTrouble(this.shouldReload ? 'slow-camera' : this.trouble)
+    this.#wasHarmed = this.#strain?.isHarmed ?? false
+    const other = this.#wasHarmed && (this.trouble === null || this.trouble === 'auth') ? 'struggling' : this.trouble
+    this.#socket?.setTrouble(this.shouldReload ? 'slow-camera' : other)
     this.#onChange()
   }
 
@@ -443,6 +498,7 @@ export class Call {
     // While people are in the call, nobody is waiting for the uploads.
     this.#standstill.add(this.clock.local(), this.joined || this.takeId ? 0 : this.pending)
     this.#health.tick(this.clock.local())
+    this.#giveWay()
     void this.#keepAwake()
     // Another tab may have closed before it had sent everything. This one can do it now.
     if (this.state?.ended && this.pending === 0 && !this.me?.done && Date.now() - this.#lastRecoveryMs > 10_000) void this.#recover()

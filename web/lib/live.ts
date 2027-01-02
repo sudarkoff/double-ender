@@ -26,6 +26,10 @@ export interface LiveCallOptions {
 const JOIN_TIMEOUT_MS = 30_000
 const MAX_WAIT_S = 30
 
+/** What is sent of a camera's picture. */
+const LARGE = { scaleResolutionDownBy: 3, maxBitrate: 800_000, maxFramerate: 30 }
+const SMALL = { scaleResolutionDownBy: 6, maxBitrate: 250_000, maxFramerate: 15 }
+
 /** Loaded only when it is needed, so that a failure can't stop the page. */
 let isWatching = false
 const loadSdk = async (): Promise<Sdk> => {
@@ -52,6 +56,8 @@ export class LiveCall {
   #sentSound: MediaStreamTrack | null = null
   /** What sends the microphone. Known once another sound took its place. */
   #sender: RTCRtpSender | undefined
+  #isSmall = false
+  #isResizing = false
   #busy = false
   #failures = 0
   #timer: ReturnType<typeof setTimeout> | undefined
@@ -82,6 +88,44 @@ export class LiveCall {
   async useSound(sound: MediaStreamTrack | null): Promise<void> {
     this.#sound = sound
     await this.#work()
+  }
+
+  /**
+   * Sends a smaller picture, which is less work for this computer. The recording stays as it is.
+   * Call it again and again, because the SDK starts with the large one whenever it connects anew by itself.
+   */
+  shrink(isSmall: boolean): void {
+    this.#isSmall = isSmall
+    void this.#resize()
+  }
+
+  /** The call would send a better picture if the processor had time for it. */
+  async isHeldBack(): Promise<boolean> {
+    const stats = await this.#videoSender?.getStats()
+    return [...(stats?.values() ?? [])].some((s) => s.type === 'outbound-rtp' && s.qualityLimitationReason === 'cpu')
+  }
+
+  get #videoSender(): RTCRtpSender | undefined {
+    const video = this.#clones.find((t) => t.kind === 'video')
+    return video && (this.#o.senderOf ?? senderOf)(video)
+  }
+
+  /** If it fails, the call goes on with the picture it has. */
+  async #resize(): Promise<void> {
+    if (this.#isResizing) return
+    this.#isResizing = true
+    try {
+      const size = this.#isSmall ? SMALL : LARGE
+      const sender = this.#videoSender
+      const parameters = sender?.getParameters()
+      if (sender && parameters?.encodings.some((e) => e.scaleResolutionDownBy !== size.scaleResolutionDownBy)) {
+        for (const encoding of parameters.encodings) Object.assign(encoding, size)
+        await sender.setParameters(parameters)
+      }
+    } catch (error) {
+      console.warn(error)
+    }
+    this.#isResizing = false
   }
 
   /** Brings the call in line with what is wanted, one step after another. */
@@ -145,7 +189,7 @@ export class LiveCall {
         authToken,
         defaults: { audio: false, video: false, autoSwitchAudioDevice: false },
         // Shrinks what is sent. Changing the camera itself would change the recording.
-        overrides: { simulcastConfig: { encodings: [{ scaleResolutionDownBy: 3, maxBitrate: 800_000 }] } },
+        overrides: { simulcastConfig: { encodings: [{ scaleResolutionDownBy: LARGE.scaleResolutionDownBy, maxBitrate: LARGE.maxBitrate }] } },
       })
       try {
         if (!isLate) await meeting.join()
@@ -220,6 +264,7 @@ export class LiveCall {
     // The SDK keeps its errors to itself.
     if (meeting === this.#meeting && ((audio && !self.audioEnabled) || (video && !self.videoEnabled))) throw new Error('The call didn’t take the camera or microphone')
     if (meeting !== this.#meeting) return
+    if (this.#isSmall) void this.#resize()
     this.#failures = 0
     this.#set('on')
   }

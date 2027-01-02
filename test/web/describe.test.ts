@@ -27,6 +27,10 @@ test('what the host reads about a person', () => {
   expect(line({ connected: false, ready: false, storedToMs: 5000 }, 1000)).toBe('Lost contact. Their computer goes on recording | Uploaded to 0:04')
 })
 
+test('a trouble that this page doesn’t know yet breaks nothing', () => {
+  expect(line({ trouble: 'aliens' as never }, 1000)).toBe('Something is wrong. Reload this page to read what it is')
+})
+
 test('during a take the host reads one line, and problems apart from it', () => {
   const george: Person = { ...sam, id: 'h', role: 'host', name: 'George', link: null }
   const kim: Person = { ...sam, id: 'k', name: 'Kim' }
@@ -48,6 +52,7 @@ test('during a take the host reads one line, and problems apart from it', () => 
   expect(status(george, { ...sam, trouble: 'slow-camera' }).problems).toEqual(['Sam’s camera has slowed down. Ask them to reload the page'])
   expect(status({ ...george, trouble: 'stall' })).toEqual({ line: '', problems: ['George: No recording for 12 seconds. Stop and record a new take'] })
   // The page itself tells the host about their own camera.
+  expect(status(george, { ...sam, trouble: 'struggling' })).toEqual({ line: 'Everyone is being saved', problems: [] })
   expect(status({ ...george, trouble: 'slow-camera' }, sam)).toEqual({ line: 'Sam is being saved', problems: [] })
 })
 

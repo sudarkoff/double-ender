@@ -44,3 +44,12 @@ test('other files are left alone', () => {
   // Without the start of the file nobody knows which track is the picture.
   expect(slow([fragment(9, 1), fragment(9, 1)])).not.toContain(true)
 })
+
+test('it tells how many pictures a second the last piece has', () => {
+  const rate = new FrameRate()
+  const perSecond = [header(), fragment(4, 120), fragment(4, 60), fragment(0.5, 1)].map((c) => {
+    rate.add(c.buffer)
+    return rate.perSecond
+  })
+  expect(perSecond).toEqual([undefined, 30, 15, undefined])
+})

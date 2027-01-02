@@ -58,7 +58,7 @@ It asks for an address, your email address and a Cloudflare token, and gives you
 - **Records at the source.** Each browser records its own camera and microphone, so a bad connection hurts the call but not the recording.
 - **Keeps everyone separate.** Each camera and each microphone gets its own track, with nothing added: no watermarks, names or timestamps. The view buttons, such as **Side by side** and **Speaker**, change only what the host sees on screen, not what is recorded.
 - **Saves to disk first.** Every few seconds of the recording are saved on that person's computer, then uploaded during the call.
-- **Listens to what it saved.** Each computer opens the sound it has just recorded. If it's distorted, silent or far too quiet, the host hears about it during the call, when it can still be fixed. After you press Stop, the page says whether your guest can go, and can play the problem for both of you.
+- **Checks what it saved.** A built-in [producer](#the-producer) opens the recording while it's being made, and tells the host about a problem while there is still time to fix it.
 - **Picks up where it left off.** After a crash or a lost connection, opening the same link uploads whatever is missing.
 - **Tells your agent when it's ready.** When a recording is complete, a manifest appears in storage. It lists every file and when each one started, so your agent can line them up.
 
@@ -67,6 +67,33 @@ Guests open a link. They don't install anything or create an account.
 | Before | After |
 | --- | --- |
 | ![Everyone is in the call and ready, with a large Record button](docs/images/ready.png) | ![Everything is here: the take is ready, with each person's quality and size](docs/images/done.png) |
+
+### The producer
+
+The producer helps you get a good recording before anyone leaves the call. Each person's computer opens every piece of sound it has just saved, and one picture from every few seconds of video. It looks at the saved files because they can be bad while the call sounds fine.
+
+**During a take,** the host sees one warning at a time, and it says what to do. For example: "Maya's microphone is distorting. Ask them to move back a little."
+
+| What it finds | When the host hears about it |
+| --- | --- |
+| Sound that is silent while the microphone works, or can't be opened | During the take |
+| Sound that is distorted for more than a few seconds | During the take |
+| Talking that is far too quiet | During the take |
+| A picture that is black or frozen | During the take |
+| Sound that is distorted for a moment | After Stop |
+| A picture that went out of focus, or got much darker than at the start | After Stop |
+
+**After you press Stop,** the page says whether your guest can go:
+
+- **You have everything:** the recording is good, and all of it is uploaded.
+- **You can say goodbye:** the recording is good, but someone has to keep their page open until the upload is done.
+- **Stay on the call:** something is wrong, and the page lists each moment. You can play a problem with the sound, for yourself or for everyone, and then record that part again. If it doesn't matter, press **It's fine**.
+
+**When a computer can't keep up,** the recording comes first. The producer checks less, and the picture in the call gets smaller. If that isn't enough, the host is told whose computer is struggling.
+
+Only the host sees any of this. The checks run in the browser, with no AI service and at no extra cost.
+
+It has limits. It compares each picture with the start of the same take, so it doesn't notice a camera that was out of focus all along. It can also miss a soft face in front of a sharp background. The picture checks aren't tested in Safari yet.
 
 ### What it can't do
 

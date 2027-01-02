@@ -1,7 +1,7 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import type { ClipTrack, Found, ToServer } from '../../src/shared/protocol.ts'
-import { FOUND_KINDS, MAX_FOUND } from '../../src/shared/protocol.ts'
+import { MAX_FOUND, SOUND_KINDS } from '../../src/shared/protocol.ts'
 import { call, connect, host, json, newSession, status } from './client.ts'
 
 const ready = { type: 'ready', ready: true, headphones: true } as const
@@ -83,6 +83,19 @@ test('what was wrong before a reload is over, as far as anyone knows', async () 
   expect((await george.state()).moments).toMatchObject([{ isOpen: false }])
 })
 
+test('a microphone that starts just after the camera says nothing about the picture', async () => {
+  const { george, sam, takeId, session, sessionId, guest } = await inTake()
+  const track = { ...micTrack, sessionId, takeId, participantId: guest.participantId }
+  const cam = { ...track, trackId: 'cam', kind: 'cam' as const, startedAtMs: 99_990 }
+  await session.registerTrack(guest, cam)
+  await session.registerTrack(guest, track)
+  sam.send({ type: 'found', takeId, trackId: 'cam', found: [{ ...distorted, kind: 'black' }] })
+  await sam.state()
+  expect((await george.state()).moments).toMatchObject([{ kind: 'black', isOpen: true }])
+  await session.registerTrack(guest, { ...cam, trackId: 'cam-2', startedAtMs: 120_000 })
+  expect((await george.state()).moments).toMatchObject([{ isOpen: false }])
+})
+
 test('the host is told when a camera or microphone is missing from the last take', async () => {
   const { george, sam, takeId, session, sessionId, guest } = await inTake()
   const track = { ...micTrack, sessionId, takeId, participantId: guest.participantId }
@@ -102,7 +115,7 @@ test('the host is told when a camera or microphone is missing from the last take
 
 test('the longest report there can be fits', async () => {
   const { george, sam, takeId } = await inTake()
-  const found = FOUND_KINDS.flatMap((kind) => Array.from({ length: MAX_FOUND }, (_, i) => ({ kind, startMs: 1_798_871_713_283 + i, endMs: 1_798_875_713_283, seconds: 40_000, isOpen: false, isSerious: false })))
+  const found = SOUND_KINDS.flatMap((kind) => Array.from({ length: MAX_FOUND }, (_, i) => ({ kind, startMs: 1_798_871_713_283 + i, endMs: 1_798_875_713_283, seconds: 40_000, isOpen: false, isSerious: false })))
   sam.send({ type: 'found', takeId, trackId: crypto.randomUUID(), found })
   await sam.state()
   expect((await george.state()).moments).toHaveLength(20)

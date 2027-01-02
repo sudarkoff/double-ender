@@ -1,4 +1,4 @@
-import { type Found, FOUND_KINDS, MAX_FOUND } from '../../src/shared/protocol.ts'
+import { type Found, MAX_FOUND, SOUND_KINDS } from '../../src/shared/protocol.ts'
 import type { Window } from './sound.ts'
 
 /** How loud it was on this computer at one moment, in dB, heard live and not from the file. */
@@ -48,7 +48,7 @@ interface Hit {
 /** Decides what is wrong with one track, from its pieces. They can come late, but `quiet` needs them in order. */
 export class SoundJudge {
   readonly #live: (fromMs: number, toMs: number) => Live[]
-  readonly #hits: Record<Found['kind'], Hit[]> = { unreadable: [], silent: [], distorted: [], quiet: [] }
+  readonly #hits: Record<(typeof SOUND_KINDS)[number], Hit[]> = { unreadable: [], silent: [], distorted: [], quiet: [] }
   #lastMs = -Infinity
   /** How loud each window of the last minute was. */
   #room: number[] = []
@@ -104,7 +104,7 @@ export class SoundJudge {
 
   /** Everything worth telling so far. */
   get found(): Found[] {
-    return FOUND_KINDS.flatMap((kind) =>
+    return SOUND_KINDS.flatMap((kind) =>
       merge(this.#hits[kind])
         .filter((m) => kind !== 'distorted' || m.amount >= MIN_DISTORTED)
         .map(({ startMs, endMs, amount }) => ({

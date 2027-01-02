@@ -8,7 +8,7 @@ export const CONSENT = {
   text: 'I agree to be recorded. My audio and video will be saved on this computer, uploaded to the host, and may also be recorded from the call as a backup. It may be edited and published as part of a podcast.',
 }
 
-export type Trouble = Alert['type'] | 'slow-camera'
+export type Trouble = Alert['type'] | 'slow-camera' | 'struggling'
 export type Command = 'start' | 'stop' | 'end' | 'reopen'
 
 export type ToServer =
@@ -24,11 +24,15 @@ export type ToServer =
   | { type: 'fine'; moment: string }
   | { type: Command }
 
-export const FOUND_KINDS = ['unreadable', 'silent', 'distorted', 'quiet'] as const
+export const SOUND_KINDS = ['unreadable', 'silent', 'distorted', 'quiet'] as const
+export const PICTURE_KINDS = ['black', 'frozen', 'blurred', 'dark'] as const
+export const FOUND_KINDS = [...SOUND_KINDS, ...PICTURE_KINDS] as const
 /** Of one kind in one track. */
 export const MAX_FOUND = 5
+/** In one track, which has either sound or a picture to check. */
+export const MAX_FOUND_IN_TRACK = Math.max(SOUND_KINDS.length, PICTURE_KINDS.length) * MAX_FOUND
 
-/** Something wrong with the sound that was saved. */
+/** Something wrong with the sound or the picture that was saved. */
 export interface Found {
   kind: (typeof FOUND_KINDS)[number]
   /** Server time. */

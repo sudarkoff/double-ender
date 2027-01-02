@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Moment, Person, SessionState, TakeSummary } from '../../src/shared/protocol.ts'
 import { bandFor, momentText } from '../../web/lib/band.ts'
-import { Warnings, warningText } from '../../web/lib/warnings.ts'
+import { struggling, Warnings, warningText } from '../../web/lib/warnings.ts'
 
 const person = (name: string, over: Partial<Person> = {}): Person => ({
   id: name, role: name === 'George' ? 'host' : 'guest', name, joined: true, connected: true, ready: true, headphones: true, trouble: null,
@@ -72,7 +72,7 @@ describe('after Stop', () => {
     for (const over of [{ trouble: 'interrupted', done: false }, { trouble: 'refused', done: false }, { cutOff: true, done: false }, { cutOff: true }] as const)
       expect(show({ ...waiting, people: [george, person('Sam', over)] })).toEqual(['bad', 'Stay on the call', gone])
     // The uploads of an earlier recording, or a disk that is full, lose nothing.
-    for (const trouble of ['auth', 'disk-full', 'slow-camera'] as const)
+    for (const trouble of ['auth', 'disk-full', 'slow-camera', 'struggling'] as const)
       expect(show({ ...waiting, people: [george, person('Sam', { trouble, done: false })] })![0]).toBe('wait')
     expect(show({ people: [george, person('Sam', { trouble: 'interrupted' })] })![0]).toBe('good')
   })
@@ -136,7 +136,7 @@ describe('warnings during a take', () => {
     expect(warnings.pick([moment()], 1000)).toBeUndefined()
     expect(warnings.pick([moment({ id: 'n' })], 4.9 * MINUTE)).toBeUndefined()
     expect(warnings.pick([moment({ id: 'n', participantId: 'Ana' })], 4.9 * MINUTE)?.participantId).toBe('Ana')
-    expect(warnings.pick([moment({ id: 'n' })], 5.1 * MINUTE)?.id).toBe('n')
+    expect(warnings.pick([moment({ id: 'n' })], 5.1 * MINUTE)).toMatchObject({ id: 'n' })
   })
 
   test('one that went away by itself doesn’t come back at once either', () => {
@@ -148,9 +148,40 @@ describe('warnings during a take', () => {
     expect(warnings.pick([moment()], 8 * MINUTE)).toBeDefined()
   })
 
+  test('a struggling computer comes last, and never hides what is wrong with the sound', () => {
+    const warnings = new Warnings()
+    const slow = struggling([george, person('Sam', { trouble: 'struggling' })])
+    expect(warnings.pick(slow, 0)).toMatchObject({ kind: 'struggling', participantId: 'Sam' })
+    expect(warnings.pick([...slow, quiet], 1000)?.kind).toBe('quiet')
+    expect(warningText({ kind: 'struggling' }, sam)).toBe('Sam’s computer is struggling. Ask them to close other apps or plug in the charger.')
+    expect(warningText({ kind: 'struggling' }, george)).toBe('Your computer is struggling. Close other apps or plug in the charger.')
+  })
+
+  test('a lost picture comes before sound that is only bad', () => {
+    const warnings = new Warnings()
+    expect(warnings.pick([quiet], 0)?.kind).toBe('quiet')
+    expect(warnings.pick([quiet, moment({ id: 'b', kind: 'black', isOpen: true })], 1000)?.kind).toBe('black')
+    expect(warningText({ kind: 'black' }, sam)).toBe('Sam’s picture is black. Ask them to check their camera.')
+    expect(warningText({ kind: 'frozen' }, george)).toBe('Your picture is frozen. Reload this page.')
+  })
+
+  test('what this page doesn’t know yet hides nothing', () => {
+    const unknown = moment({ id: 'u', kind: 'aliens' as never, isOpen: true })
+    expect(new Warnings().pick([unknown, quiet], 0)?.kind).toBe('quiet')
+    expect(momentText(unknown, sam)).toBe('Something is wrong with Sam’s recording. Reload this page to read what it is')
+  })
+
   test('it says what to do', () => {
     expect(warningText(moment(), sam)).toBe('Sam’s microphone is distorting. Ask them to move back a little.')
     expect(warningText(moment(), george)).toBe('Your microphone is distorting. Move back a little.')
     expect(warningText(moment({ kind: 'unreadable' }), george)).toBe('Part of your sound was saved badly. Stop and record a new take.')
   })
+})
+
+test.each([
+  [['distorted'], 'Listen to this before Sam goes.'],
+  [['distorted', 'black'], 'Record that part again before Sam goes.'],
+  [['blurred', 'dark'], 'Check this before Sam goes.'],
+] as const)('with %s, the band says what to do', (kinds, text) => {
+  expect(show({ moments: kinds.map((kind, i) => moment({ id: `${i}`, kind })) })).toContain(text)
 })

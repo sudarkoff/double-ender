@@ -1,3 +1,5 @@
+import { afterDates, boxes, inside, typeAt } from './boxes.ts'
+
 /** Some cameras go down to 5 in a dark room. Below that, something is wrong. */
 const SLOW_FPS = 5
 const SLOW_SECONDS = 3
@@ -5,26 +7,6 @@ const SLOW_SECONDS = 3
 const LONGEST_SECONDS = 2
 /** The boxes read here are small. A larger one means that this isn't the kind of file we know. */
 const MAX_BOX = 1024 * 1024
-
-interface Box {
-  type: string
-  data: DataView
-}
-
-function boxes(view: DataView): Box[] {
-  const found: Box[] = []
-  for (let at = 0; at + 8 <= view.byteLength; ) {
-    const size = view.getUint32(at)
-    if (size < 8 || at + size > view.byteLength) break
-    found.push({ type: typeAt(view, at + 4), data: new DataView(view.buffer, view.byteOffset + at + 8, size - 8) })
-    at += size
-  }
-  return found
-}
-const typeAt = (view: DataView, at: number) => String.fromCharCode(...[0, 1, 2, 3].map((i) => view.getUint8(at + i)))
-const inside = (view: DataView, type: string) => boxes(view).find((b) => b.type === type)?.data
-/** Version 1 of these boxes has two longer dates first. */
-const afterDates = (view: DataView) => view.getUint32(view.getUint8(0) === 1 ? 20 : 12)
 
 /** How long each picture is, if a fragment says it once for all of them. */
 function sameLength(tfhd: DataView): number {
@@ -55,9 +37,12 @@ export class FrameRate {
   #track: { id: number; scale: number } | undefined
   #slowSeconds = 0
   #isLost = false
+  #frames = 0
+  #seconds = 0
 
   /** Takes the next bytes of the file. Returns whether the picture is far too slow at the moment. */
   add(bytes: ArrayBuffer): boolean {
+    this.#frames = this.#seconds = 0
     if (!this.#isLost) {
       try {
         this.#read(new Uint8Array(bytes))
@@ -68,6 +53,11 @@ export class FrameRate {
       }
     }
     return this.#slowSeconds >= SLOW_SECONDS
+  }
+
+  /** Of the bytes that were added last. Undefined if they don't tell. */
+  get perSecond(): number | undefined {
+    return this.#seconds > 1 ? this.#frames / this.#seconds : undefined
   }
 
   #lose(): void {
@@ -127,6 +117,8 @@ export class FrameRate {
         length += lengthOf(run.data, count, sameLength(head), LONGEST_SECONDS * this.#track.scale)
       }
       const seconds = length / this.#track.scale
+      this.#frames += frames
+      this.#seconds += seconds
       this.#slowSeconds = frames < seconds * SLOW_FPS ? this.#slowSeconds + seconds : 0
     }
   }

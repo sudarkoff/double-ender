@@ -43,6 +43,8 @@ export async function openBrowser(name: string, profile = join(folder, name)): P
       '--use-fake-device-for-media-stream=fps=30',
       '--use-fake-ui-for-media-stream',
       '--autoplay-policy=no-user-gesture-required',
+      // Web Audio runs at the pace of the speakers, and a Mac that nobody is using may stop them.
+      '--disable-audio-output',
     ],
   })
   browsers.push(browser)

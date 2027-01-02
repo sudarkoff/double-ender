@@ -16,7 +16,10 @@ export function watchConnections(): void {
 /** What sends this track to the others. */
 export function senderOf(track: MediaStreamTrack): RTCRtpSender | undefined {
   for (const connection of connections) {
-    if (connection.connectionState === 'closed') connections.delete(connection)
+    if (connection.connectionState === 'closed') {
+      connections.delete(connection)
+      continue
+    }
     const sender = connection.getSenders().find((s) => s.track?.id === track.id)
     if (sender) return sender
   }

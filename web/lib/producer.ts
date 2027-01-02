@@ -18,6 +18,8 @@ interface Options {
   /** Called with everything found so far in a track, whenever that changes. */
   onFound(takeId: string, trackId: string, found: Found[]): void
   open?: typeof openPiece
+  /** It can't keep up, and some pieces have to wait until the take is over. */
+  onBehind?(): void
 }
 
 interface Track {
@@ -57,7 +59,10 @@ export class Producer {
       this.#tracks.set(trackId, track)
     }
     this.#waiting.push({ track, chunk, bytes })
-    if (this.#waiting.length > MAX_WAITING) this.#later.push(...this.#waiting.splice(0, this.#waiting.length - 1).map(({ track, chunk }) => ({ track, chunk })))
+    if (this.#waiting.length > MAX_WAITING) {
+      this.#later.push(...this.#waiting.splice(0, this.#waiting.length - 1).map(({ track, chunk }) => ({ track, chunk })))
+      this.#o.onBehind?.()
+    }
     void this.#work()
   }
 
