@@ -3,7 +3,7 @@ import type { Person } from '../../src/shared/protocol.ts'
 import { isSafari } from './browser.ts'
 import { type Call, isAbort } from './call.ts'
 import type { LiveCall } from './live.ts'
-import { bestColumns } from './layout.ts'
+import { bestColumns, rowHeight } from './layout.ts'
 import { type Devices, type Level, levelHint, watchLevel } from './media.ts'
 import { clockText } from './progress.ts'
 import { action, h, progressBar, type Screen, setText } from './ui.ts'
@@ -126,7 +126,12 @@ export function takeScreen(...controls: (HTMLElement | false)[]) {
   const line = h('p', { className: 'line' })
   const full = fullScreenButton()
   const show = keyed(tiles)
+  /** The picture that is large, with the others in a row below it. Without one they all have the same size. */
+  let large: HTMLElement | undefined
   const arrange = () => {
+    tiles.classList.toggle('with-large', Boolean(large))
+    for (const tile of tiles.children) tile.classList.toggle('large', tile === large)
+    tiles.style.setProperty('--row', `${rowHeight(tiles.childElementCount - 1, tiles.clientWidth, tiles.clientHeight)}px`)
     const inCorner = tiles.childElementCount === 2 && tiles.querySelector('.corner') ? 1 : 0
     tiles.style.setProperty('--columns', String(bestColumns(tiles.childElementCount - inCorner, tiles.clientWidth, tiles.clientHeight)))
   }
@@ -137,6 +142,12 @@ export function takeScreen(...controls: (HTMLElement | false)[]) {
       h('div', { className: 'controls' }, h('h1', {}, 'Recording'), time, line, full.button, ...controls)),
     showTiles(key: string, build: () => HTMLElement[]) {
       show(key, build)
+      arrange()
+    },
+    /** Only changes sizes, so that no picture goes black for a moment. */
+    enlarge(tile: HTMLElement | undefined) {
+      if (tile === large) return
+      large = tile
       arrange()
     },
     update(call: Call, text: string, notices: string[]) {

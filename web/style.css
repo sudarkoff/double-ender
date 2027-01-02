@@ -79,6 +79,9 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .take .tile { border-radius: 0; }
 .take .tile:not(:has(video)) { background: #262626; color: #fff; }
 .take .tiles:not(:has(> :nth-child(3))) .corner { right: 16px; bottom: 16px; width: 20%; }
+.take .with-large { display: flex; flex-wrap: wrap; justify-content: center; }
+.with-large .tile { flex: none; width: calc(var(--row) * 16 / 9); height: var(--row); }
+.with-large .large { order: -1; width: 100%; height: calc(100% - var(--row) - 4px); }
 .take .notice { flex: none; border-radius: 0; background: #fff; color: var(--burgundy); font-weight: 700; white-space: pre-line; }
 .controls { flex: none; min-height: 72px; padding: 10px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
 .controls h1 { font-size: 24px; letter-spacing: -0.02em; }

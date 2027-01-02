@@ -56,7 +56,7 @@ It asks for an address, your email address and a Cloudflare token, and gives you
 ## What it does
 
 - **Records at the source.** Each browser records its own camera and microphone, so a bad connection hurts the call but not the recording.
-- **Keeps everyone separate.** Each camera and each microphone gets its own track, with nothing added: no watermarks, names or timestamps. The **Side by side** button changes only what the host sees on screen, not what is recorded.
+- **Keeps everyone separate.** Each camera and each microphone gets its own track, with nothing added: no watermarks, names or timestamps. The view buttons, such as **Side by side** and **Speaker**, change only what the host sees on screen, not what is recorded.
 - **Saves to disk first.** Every few seconds of the recording are saved on that person's computer, then uploaded during the call.
 - **Picks up where it left off.** After a crash or a lost connection, opening the same link uploads whatever is missing.
 - **Tells your agent when it's ready.** When a recording is complete, a manifest appears in storage. It lists every file and when each one started, so your agent can line them up.

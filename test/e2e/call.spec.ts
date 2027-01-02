@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { type BrowserContext, expect, type Page } from '@playwright/test'
-import { button, end, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, probe, record, SECONDS, snap, startCall, test } from './helpers.ts'
+import { button, end, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, probe, record, SECONDS, snap, startCall, test, type TestWindow } from './helpers.ts'
 
 test.skip(!process.env.CALL_ENV, 'Real calls need CALL_ENV, see playwright.config.ts')
 
@@ -101,7 +101,9 @@ test('three guests all see and hear each other', async () => {
     await expect.poll(() => heard(guest)).toBe(3)
     return seen(guest)
   }))
-  expect(views.map((view) => names.find((n) => !view.includes(n))).sort()).toEqual(['Ann', 'Bo', 'Cy'])
+  // The links come in any order, and the one name that guests don't see is their own.
+  const own = views.map((view) => names.find((n) => !view.includes(n))!)
+  expect([...own].sort()).toEqual(['Ann', 'Bo', 'Cy'])
   // Nobody's picture covers another's.
   for (const page of [host, guests[0]!]) {
     const boxes = await page.locator('.tile').evaluateAll((tiles) => tiles.map((t) => t.getBoundingClientRect().toJSON() as DOMRect))
@@ -116,6 +118,46 @@ test('three guests all see and hear each other', async () => {
   await expect(button(host, 'Side by side')).toBeHidden()
   await expect(host.locator('.tile')).toHaveCount(4)
   await button(guests[0]!, 'Full screen').waitFor()
+  await expect(button(guests[0]!, 'Speaker')).toHaveCount(0)
+
+  // Each picture would go black for a moment if it were made again.
+  await host.evaluate(() => document.querySelectorAll('.tile').forEach((tile) => tile.setAttribute('data-first', '')))
+  const large = host.locator('.tile.large .who')
+  const talk = (page: Page, seconds: number) => page.evaluate((seconds) => {
+    for (let at = 0; at < seconds * 1000; at += 200) (window as unknown as TestWindow).beepAt(Date.now() + 200 + at)
+  }, seconds)
+  await button(host, 'Speaker').click()
+  await expect(large).toHaveCount(1)
+  for (const i of [1, 2, 0]) {
+    await talk(guests[i]!, 4)
+    await expect(large).toHaveText(own[i]!)
+    await host.waitForTimeout(3 * SECONDS)
+  }
+  // A short sound changes nothing, and neither does the host, who never is the large one.
+  await talk(guests[1]!, 0.6)
+  await talk(host, 3)
+  await host.waitForTimeout(4 * SECONDS)
+  await expect(large).toHaveText(own[0]!)
+  for (const [name, width, height] of [['wide', 1500, 620], ['window', 1280, 800], ['narrow', 600, 900]] as const) {
+    await host.setViewportSize({ width, height })
+    await expect.poll(() => host.evaluate(() => {
+      const boxes = [...document.querySelectorAll('.tile')].map((t) => ({ isLarge: t.classList.contains('large'), ...t.getBoundingClientRect().toJSON() }))
+      const top = boxes.find((b) => b.isLarge)!
+      const row = boxes.filter((b) => !b.isLarge)
+      return {
+        below: row.every((b) => b.top >= top.bottom), oneRow: new Set(row.map((b) => Math.round(b.top))).size,
+        fits: boxes.every((b) => b.left >= 0 && b.right <= innerWidth) && document.documentElement.scrollHeight <= innerHeight,
+        isLarger: row.every((b) => b.height * 2 < top.height),
+      }
+    }), name).toEqual({ below: true, oneRow: 1, fits: true, isLarger: true })
+    await snap(host, `speaker-${name}`)
+  }
+  await host.setViewportSize({ width: 1280, height: 800 })
+  await expect(host.locator('.tile[data-first]')).toHaveCount(4)
+  await button(host, 'Grid').click()
+  await expect(large).toHaveCount(0)
+  await button(host, 'Speaker').click()
+  await expect(large).toHaveCount(1)
   await guests[1]!.close()
   await guests[2]!.close()
   await expect(button(host, 'Side by side')).toBeVisible({ timeout: 45_000 })
