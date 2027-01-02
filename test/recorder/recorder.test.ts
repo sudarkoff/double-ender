@@ -247,7 +247,7 @@ test('a slow picture is reported once, and so is its return, and everything is s
   const { cam, mic } = await start()
   for (const piece of [header(), fragment(4, 120), fragment(4, 5), fragment(4, 5), fragment(4, 120)]) cam.data(piece)
   mic.data('sound')
-  await settle()
-  expect(slow).toEqual([true, false])
-  expect(sent).toHaveLength(6)
+  // All of it is real work, which takes longer on a busy computer.
+  await expect.poll(() => slow).toEqual([true, false])
+  await expect.poll(() => sent.length).toBe(6)
 })

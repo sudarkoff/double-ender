@@ -3,7 +3,7 @@ import { FOUND_KINDS, MAX_FOUND, type ToServer } from '../shared/protocol.ts'
 const MAX_LENGTH = 4096
 const isId = (value: unknown) => typeof value === 'string' && /^[\w:.-]{1,200}$/.test(value)
 const COMMANDS = ['start', 'stop', 'end', 'reopen']
-const TROUBLES = ['stall', 'interrupted', 'disk-full', 'write-failed', 'read-failed', 'cam-dropped', 'conflict', 'refused', 'auth', 'slow-camera']
+const TROUBLES = ['stall', 'interrupted', 'disk-full', 'write-failed', 'read-failed', 'cam-dropped', 'conflict', 'refused', 'auth', 'slow-camera', 'struggling']
 
 function isFound(value: unknown): boolean {
   const f = Object(value) as Record<string, unknown>

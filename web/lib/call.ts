@@ -8,6 +8,7 @@ import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
 import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
 import { Producer } from './producer.ts'
+import { Strain, watchProcessor } from './strain.ts'
 import { Standstill, TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
@@ -62,6 +63,11 @@ export class Call {
   readonly #checking = new Map<string, Promise<void>>()
   /** Takes that it couldn't look at in full. The host is never told that they are fine. */
   readonly #unchecked = new Set<string>()
+  /** How this computer copes with the running take. */
+  #strain: Strain | undefined
+  #stopProcessor = () => {}
+  /** What the host was last told of it. */
+  #wasHarmed = false
   readonly #onChange: () => void
   #socket: SessionSocket | undefined
   #most = 0
@@ -87,6 +93,10 @@ export class Call {
       read: (trackId, seq) => store.bytes(trackId, seq),
       live: (from, to) => this.#levels.between(from, to),
       onFound: (takeId, trackId, found) => this.#socket?.reportFound(takeId, trackId, found),
+      onBehind: () => {
+        this.#strain?.fellBehind(this.clock.local())
+        this.#giveWay()
+      },
     })
     this.#recorder = new Recorder({
       store,
@@ -100,6 +110,10 @@ export class Call {
         // The last pieces are read after the take is over.
         this.#isSlow = isSlow && this.takeId !== null
         this.#tellTrouble()
+      },
+      onRate: (perSecond) => {
+        this.#strain?.addRate(perSecond, this.clock.local())
+        this.#giveWay()
       },
       onPiece: (track, chunk, bytes) => {
         if (track.kind === 'mic') this.#producer.add(track, chunk, bytes)
@@ -131,6 +145,7 @@ export class Call {
         if (this.takeId) this.#finishChecks(this.takeId)
         this.takeId = takeId
         if (takeId) this.#listen()
+        this.#watchStrain(takeId !== null)
         this.#isSlow = false
         this.#tellTrouble()
         if (takeId) this.#setTrouble(null)
@@ -317,6 +332,31 @@ export class Call {
     }
   }
 
+  #watchStrain(isRecording: boolean): void {
+    this.#stopProcessor()
+    this.#stopProcessor = () => {}
+    this.#strain = undefined
+    if (isRecording) {
+      const strain = (this.#strain = new Strain())
+      try {
+        this.#stopProcessor = watchProcessor(() => strain.isBusy(this.clock.local()))
+      } catch (error) {
+        console.warn(error)
+      }
+    }
+    this.live.shrink(false)
+  }
+
+  /** Makes the call easier for this computer, and lets the host know if that isn't enough. */
+  #giveWay(): void {
+    const strain = this.#strain
+    if (!strain) return
+    strain.tick(this.clock.local())
+    this.live.shrink(strain.isSmall)
+    if (strain.isSmall) void this.live.isHeldBack().then((isHeldBack) => isHeldBack && strain.isBusy(this.clock.local())).catch(console.warn)
+    if (strain.isHarmed !== this.#wasHarmed) this.#tellTrouble()
+  }
+
   get #isAlone(): boolean {
     return this.state?.people.filter((p) => p.connected).length === 1
   }
@@ -433,7 +473,9 @@ export class Call {
   }
 
   #tellTrouble(): void {
-    this.#socket?.setTrouble(this.shouldReload ? 'slow-camera' : this.trouble)
+    this.#wasHarmed = this.#strain?.isHarmed ?? false
+    const other = this.#wasHarmed && (this.trouble === null || this.trouble === 'auth') ? 'struggling' : this.trouble
+    this.#socket?.setTrouble(this.shouldReload ? 'slow-camera' : other)
     this.#onChange()
   }
 

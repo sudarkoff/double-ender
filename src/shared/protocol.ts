@@ -8,7 +8,7 @@ export const CONSENT = {
   text: 'I agree to be recorded. My audio and video will be saved on this computer, uploaded to the host, and may also be recorded from the call as a backup. It may be edited and published as part of a podcast.',
 }
 
-export type Trouble = Alert['type'] | 'slow-camera'
+export type Trouble = Alert['type'] | 'slow-camera' | 'struggling'
 export type Command = 'start' | 'stop' | 'end' | 'reopen'
 
 export type ToServer =

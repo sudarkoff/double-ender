@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Moment, Person, SessionState, TakeSummary } from '../../src/shared/protocol.ts'
 import { bandFor, momentText } from '../../web/lib/band.ts'
-import { Warnings, warningText } from '../../web/lib/warnings.ts'
+import { struggling, Warnings, warningText } from '../../web/lib/warnings.ts'
 
 const person = (name: string, over: Partial<Person> = {}): Person => ({
   id: name, role: name === 'George' ? 'host' : 'guest', name, joined: true, connected: true, ready: true, headphones: true, trouble: null,
@@ -72,7 +72,7 @@ describe('after Stop', () => {
     for (const over of [{ trouble: 'interrupted', done: false }, { trouble: 'refused', done: false }, { cutOff: true, done: false }, { cutOff: true }] as const)
       expect(show({ ...waiting, people: [george, person('Sam', over)] })).toEqual(['bad', 'Stay on the call', gone])
     // The uploads of an earlier recording, or a disk that is full, lose nothing.
-    for (const trouble of ['auth', 'disk-full', 'slow-camera'] as const)
+    for (const trouble of ['auth', 'disk-full', 'slow-camera', 'struggling'] as const)
       expect(show({ ...waiting, people: [george, person('Sam', { trouble, done: false })] })![0]).toBe('wait')
     expect(show({ people: [george, person('Sam', { trouble: 'interrupted' })] })![0]).toBe('good')
   })
@@ -136,7 +136,7 @@ describe('warnings during a take', () => {
     expect(warnings.pick([moment()], 1000)).toBeUndefined()
     expect(warnings.pick([moment({ id: 'n' })], 4.9 * MINUTE)).toBeUndefined()
     expect(warnings.pick([moment({ id: 'n', participantId: 'Ana' })], 4.9 * MINUTE)?.participantId).toBe('Ana')
-    expect(warnings.pick([moment({ id: 'n' })], 5.1 * MINUTE)?.id).toBe('n')
+    expect(warnings.pick([moment({ id: 'n' })], 5.1 * MINUTE)).toMatchObject({ id: 'n' })
   })
 
   test('one that went away by itself doesn’t come back at once either', () => {
@@ -146,6 +146,15 @@ describe('warnings during a take', () => {
     expect(warnings.pick([], 3 * MINUTE)).toBeUndefined()
     expect(warnings.pick([moment()], 6 * MINUTE)).toBeUndefined()
     expect(warnings.pick([moment()], 8 * MINUTE)).toBeDefined()
+  })
+
+  test('a struggling computer comes last, and never hides what is wrong with the sound', () => {
+    const warnings = new Warnings()
+    const slow = struggling([george, person('Sam', { trouble: 'struggling' })])
+    expect(warnings.pick(slow, 0)).toMatchObject({ kind: 'struggling', participantId: 'Sam' })
+    expect(warnings.pick([...slow, quiet], 1000)?.kind).toBe('quiet')
+    expect(warningText({ kind: 'struggling' }, sam)).toBe('Sam’s computer is struggling. Ask them to close other apps or plug in the charger.')
+    expect(warningText({ kind: 'struggling' }, george)).toBe('Your computer is struggling. Close other apps or plug in the charger.')
   })
 
   test('it says what to do', () => {

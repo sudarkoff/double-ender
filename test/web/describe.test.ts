@@ -48,6 +48,7 @@ test('during a take the host reads one line, and problems apart from it', () => 
   expect(status(george, { ...sam, trouble: 'slow-camera' }).problems).toEqual(['Sam’s camera has slowed down. Ask them to reload the page'])
   expect(status({ ...george, trouble: 'stall' })).toEqual({ line: '', problems: ['George: No recording for 12 seconds. Stop and record a new take'] })
   // The page itself tells the host about their own camera.
+  expect(status(george, { ...sam, trouble: 'struggling' })).toEqual({ line: 'Everyone is being saved', problems: [] })
   expect(status({ ...george, trouble: 'slow-camera' }, sam)).toEqual({ line: 'Sam is being saved', problems: [] })
 })
 

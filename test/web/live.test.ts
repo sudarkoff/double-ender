@@ -68,12 +68,19 @@ let load: () => Promise<void>
 let live: LiveCall
 /** For each change, the microphone that was sent at first, and what is sent now. */
 let replaced: [Track, Track][]
+/** How the video is sent, and each change to it. */
+let sizes: number[]
+let limit: string
+let setParameters: (p: RTCRtpSendParameters) => Promise<void>
 beforeEach(() => {
   vi.useFakeTimers()
   inits = []
   meetings = []
   scores = []
   replaced = []
+  sizes = []
+  limit = 'none'
+  setParameters = async ({ encodings }) => void sizes.push(encodings[0]!.scaleResolutionDownBy!)
   token = async () => 'token'
   load = async () => {}
   makeMeeting = async () => new Meeting()
@@ -87,7 +94,11 @@ beforeEach(() => {
         return meeting as never
       },
     })),
-    senderOf: (track) => ({ replaceTrack: async (to: unknown) => void replaced.push([track, to] as unknown as [Track, Track]) }) as unknown as RTCRtpSender,
+    senderOf: (track) => ({ replaceTrack: async (to: unknown) => void replaced.push([track, to] as unknown as [Track, Track]),
+      getParameters: () => ({ encodings: [{ scaleResolutionDownBy: 3 }] }),
+      setParameters: (p: RTCRtpSendParameters) => setParameters(p),
+      getStats: async () => new Map([['a', { type: 'outbound-rtp', qualityLimitationReason: limit }]]),
+    }) as unknown as RTCRtpSender,
     onChange: () => {},
     onScore: (score) => scores.push(score),
   })
@@ -333,4 +344,42 @@ test('a sound that should end while the call is away doesn’t come back with it
   expect(meetings).toHaveLength(2)
   expect(meetings[1]!.sent.audio).toBe(devices.audio.copies.at(-1))
   expect(replaced).toHaveLength(1)
+})
+
+test('the picture shrinks and grows in the running call, and stays small in the next one', async () => {
+  live.shrink(true)
+  use(new Devices())
+  await settle()
+  expect(sizes).toEqual([6])
+  live.shrink(false)
+  live.shrink(false)
+  live.shrink(true)
+  await settle()
+  expect(sizes).toEqual([6, 3, 6])
+  use(new Devices())
+  await settle()
+  expect(sizes).toEqual([6, 3, 6, 6])
+  expect(meetings).toHaveLength(1)
+})
+
+test('a picture that can’t shrink doesn’t end the call', async () => {
+  use(new Devices())
+  await settle()
+  setParameters = async () => {
+    throw new Error('no')
+  }
+  live.shrink(true)
+  await settle()
+  expect(live.state).toBe('on')
+  expect(meetings).toHaveLength(1)
+})
+
+test('it knows whether the processor holds the picture back', async () => {
+  expect(await live.isHeldBack()).toBe(false)
+  use(new Devices())
+  await settle()
+  limit = 'bandwidth'
+  expect(await live.isHeldBack()).toBe(false)
+  limit = 'cpu'
+  expect(await live.isHeldBack()).toBe(true)
 })

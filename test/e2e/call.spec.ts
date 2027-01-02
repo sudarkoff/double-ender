@@ -264,3 +264,53 @@ test('the guest hears a moment that the host plays for everyone, and the next ta
     expect(Number(/max_volume: (\S+) dB/.exec(stderr)![1])).toBeLessThan(-15)
   }
 })
+
+test('a guest’s computer that can’t keep up sends a smaller picture, and the host is told', async () => {
+  const { host, guest, sessionId } = await startCall(async (browser) => {
+    await watchSound(browser)
+    await browser.addInitScript(() => {
+      if (!location.pathname.startsWith('/guest')) return
+      const pace = Object.assign(window, { framesPerSecond: 30, checkMs: 0 })
+      const decode = OfflineAudioContext.prototype.decodeAudioData
+      OfflineAudioContext.prototype.decodeAudioData = async function (...args) {
+        await new Promise((r) => setTimeout(r, pace.checkMs))
+        return decode.apply(this, args)
+      }
+      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await original(constraints)
+        const canvas = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 })
+        const context = canvas.getContext('2d')!
+        const draw = () => {
+          context.fillStyle = `hsl(${(performance.now() / 20) % 360} 60% 50%)`
+          context.fillRect(0, 0, 1920, 1080)
+          setTimeout(draw, 1000 / pace.framesPerSecond)
+        }
+        draw()
+        return new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...stream.getAudioTracks()])
+      }
+    })
+  })
+  await expectCall(host, 'Sam')
+  const width = () => host.locator('.tile', { hasText: 'Sam' }).locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth)
+  await expect.poll(width, { timeout: 30_000 }).toBe(640)
+  await record(host, guest)
+  await host.waitForTimeout(9 * SECONDS)
+  expect(await width()).toBe(640)
+  await guest.evaluate(() => Object.assign(window, { framesPerSecond: 12, checkMs: 9000 }))
+  await expect.poll(width, { timeout: 30_000 }).toBe(320)
+  const warning = host.getByText('Sam’s computer is struggling. Ask them to close other apps or plug in the charger.')
+  await expect(warning).toBeVisible({ timeout: 50_000 })
+  await expect(host.getByText('Everyone is being saved')).toBeVisible()
+  await expect(guest.getByText(/struggling/)).toHaveCount(0)
+  await snap(host, 'host-struggling')
+  await guest.evaluate(() => Object.assign(window, { framesPerSecond: 30, checkMs: 0 }))
+  await expect(warning).toBeHidden({ timeout: 30_000 })
+  await button(host, 'Stop').click()
+  await expect(host.locator('.band')).toContainText('You have everything', { timeout: 30_000 })
+  // The next take starts with the usual picture.
+  await expect.poll(width, { timeout: 15_000 }).toBe(640)
+  await end(host, guest)
+  const [take] = await fetchTakes(sessionId)
+  expect(probe('stream=codec_name,width', take!.tracks('Sam', 'cam')[0]!.file)).toContain('1920')
+})

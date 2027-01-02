@@ -11,7 +11,7 @@ import { clockText, TimeLeft } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, takeScreen, unsupported } from './lib/screens.ts'
 import { watchSpeaker } from './lib/speaker.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
-import { Warnings, warningText } from './lib/warnings.ts'
+import { struggling, Warnings, warningText } from './lib/warnings.ts'
 
 interface Invite {
   participantId: string
@@ -592,7 +592,7 @@ async function openSession(sessionId: string): Promise<void> {
         ].filter(Boolean)
         // One thing at a time. What stops the recording comes before how it sounds.
         const moments = call.online ? (call.state?.moments ?? []).filter((m) => m.takeId === call.state?.take?.id) : []
-        const warning = notices.length === 0 ? warnings.pick(moments, call.clock.local()) : undefined
+        const warning = notices.length === 0 ? warnings.pick([...moments, ...(call.online ? struggling(call.state?.people ?? []) : [])], call.clock.local()) : undefined
         const person = call.state?.people.find((p) => p.id === warning?.participantId)
         const waiting = moments.filter((m) => m !== warning).length
         const later = waiting > 0 && `${waiting} ${waiting === 1 ? 'moment' : 'moments'} to check after Stop`

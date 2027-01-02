@@ -55,9 +55,12 @@ export class FrameRate {
   #track: { id: number; scale: number } | undefined
   #slowSeconds = 0
   #isLost = false
+  #frames = 0
+  #seconds = 0
 
   /** Takes the next bytes of the file. Returns whether the picture is far too slow at the moment. */
   add(bytes: ArrayBuffer): boolean {
+    this.#frames = this.#seconds = 0
     if (!this.#isLost) {
       try {
         this.#read(new Uint8Array(bytes))
@@ -68,6 +71,11 @@ export class FrameRate {
       }
     }
     return this.#slowSeconds >= SLOW_SECONDS
+  }
+
+  /** Of the bytes that were added last. Undefined if they don't tell. */
+  get perSecond(): number | undefined {
+    return this.#seconds > 1 ? this.#frames / this.#seconds : undefined
   }
 
   #lose(): void {
@@ -127,6 +135,8 @@ export class FrameRate {
         length += lengthOf(run.data, count, sameLength(head), LONGEST_SECONDS * this.#track.scale)
       }
       const seconds = length / this.#track.scale
+      this.#frames += frames
+      this.#seconds += seconds
       this.#slowSeconds = frames < seconds * SLOW_FPS ? this.#slowSeconds + seconds : 0
     }
   }

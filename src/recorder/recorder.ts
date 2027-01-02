@@ -28,6 +28,8 @@ export interface RecorderOptions {
   onTakeDone(sessionId: string, takeId: string): void
   /** The recorded picture has become far too slow, or is fine again. */
   onSlow?(isSlow: boolean): void
+  /** How many pictures a second a piece of video really has. */
+  onRate?(perSecond: number): void
 }
 
 export interface TakeIds {
@@ -135,6 +137,7 @@ export class Recorder {
         const wasSlow = isSlow
         isSlow = rate?.add(bytes) ?? false
         if (isSlow !== wasSlow) this.#o.onSlow?.(isSlow)
+        if (rate?.perSecond !== undefined) this.#o.onRate?.(rate.perSecond)
       },
       onEnd: async (ended, lastSeq) => {
         await update({ ended, lastSeq })

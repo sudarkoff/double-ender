@@ -11,6 +11,7 @@ export const TROUBLES: Record<Trouble, string> = {
   conflict: 'Part of the recording was refused by the server',
   refused: 'Part of the recording was refused by the server',
   'slow-camera': 'Your camera has slowed down. Reload this page to fix it',
+  struggling: 'This computer is struggling. Close other apps or plug in the charger',
   auth: 'An earlier recording on this computer can’t be uploaded',
 }
 
@@ -26,6 +27,7 @@ export function describePerson(p: Person, state: SessionState): { what: string; 
     if (!p.joined) return 'Hasn’t opened the link yet'
     if (!p.connected) return take && p.storedToMs ? 'Lost contact. Their computer goes on recording' : 'Not here'
     if (p.trouble === 'slow-camera' && p.role === 'guest') return `${p.name}’s camera has slowed down. Ask them to reload the page`
+    if (p.trouble === 'struggling') return `${p.role === 'host' ? 'Your' : `${p.name}’s`} computer is struggling`
     if (p.trouble) return TROUBLES[p.trouble]
     if (!p.ready) return 'Setting up'
     if (take) return 'Sound and picture are being saved'
@@ -45,7 +47,8 @@ export function takeStatus(state: SessionState, nowMs: number): { line: string; 
     const minutesBehind = upload && p.storedToMs ? Math.floor((nowMs - p.storedToMs) / 60_000) : 0
     // The host's own page tells them this one itself, with more detail.
     if (p.role === 'host' && p.trouble === 'slow-camera') continue
-    if (p.connected && p.ready && !p.trouble) {
+    // All of it is saved, and the host reads about it in a warning they can close.
+    if (p.connected && p.ready && (!p.trouble || p.trouble === 'struggling')) {
       saved.push(p.name)
       if (minutesBehind > 0) others.push(`${p.name}’s upload is ${count(minutesBehind, 'minute')} behind and catches up later`)
     }
