@@ -1,4 +1,4 @@
-import { FOUND_KINDS, MAX_FOUND, type ToServer } from '../shared/protocol.ts'
+import { FOUND_KINDS, MAX_FOUND_IN_TRACK, type ToServer } from '../shared/protocol.ts'
 
 const MAX_LENGTH = 4096
 const isId = (value: unknown) => typeof value === 'string' && /^[\w:.-]{1,200}$/.test(value)
@@ -24,7 +24,7 @@ export function readMessage(data: string | ArrayBuffer): ToServer | undefined {
     (m.type === 'ready' && typeof m.ready === 'boolean' && typeof m.headphones === 'boolean') ||
     (m.type === 'seq' && typeof m.trackId === 'string' && typeof m.seq === 'number') ||
     (m.type === 'trouble' && (m.trouble === null || TROUBLES.includes(m.trouble as string))) ||
-    (m.type === 'found' && isId(m.takeId) && isId(m.trackId) && Array.isArray(m.found) && m.found.length <= FOUND_KINDS.length * MAX_FOUND && m.found.every(isFound)) ||
+    (m.type === 'found' && isId(m.takeId) && isId(m.trackId) && Array.isArray(m.found) && m.found.length <= MAX_FOUND_IN_TRACK && m.found.every(isFound)) ||
     (m.type === 'checked' && isId(m.takeId)) ||
     (m.type === 'fine' && isId(m.moment)) ||
     COMMANDS.includes(m.type as string)

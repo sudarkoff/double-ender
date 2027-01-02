@@ -1,7 +1,7 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import type { ClipTrack, Found, ToServer } from '../../src/shared/protocol.ts'
-import { FOUND_KINDS, MAX_FOUND } from '../../src/shared/protocol.ts'
+import { MAX_FOUND, SOUND_KINDS } from '../../src/shared/protocol.ts'
 import { call, connect, host, json, newSession, status } from './client.ts'
 
 const ready = { type: 'ready', ready: true, headphones: true } as const
@@ -115,7 +115,7 @@ test('the host is told when a camera or microphone is missing from the last take
 
 test('the longest report there can be fits', async () => {
   const { george, sam, takeId } = await inTake()
-  const found = FOUND_KINDS.flatMap((kind) => Array.from({ length: MAX_FOUND }, (_, i) => ({ kind, startMs: 1_798_871_713_283 + i, endMs: 1_798_875_713_283, seconds: 40_000, isOpen: false, isSerious: false })))
+  const found = SOUND_KINDS.flatMap((kind) => Array.from({ length: MAX_FOUND }, (_, i) => ({ kind, startMs: 1_798_871_713_283 + i, endMs: 1_798_875_713_283, seconds: 40_000, isOpen: false, isSerious: false })))
   sam.send({ type: 'found', takeId, trackId: crypto.randomUUID(), found })
   await sam.state()
   expect((await george.state()).moments).toHaveLength(20)

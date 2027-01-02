@@ -29,6 +29,8 @@ export const PICTURE_KINDS = ['black', 'frozen', 'blurred', 'dark'] as const
 export const FOUND_KINDS = [...SOUND_KINDS, ...PICTURE_KINDS] as const
 /** Of one kind in one track. */
 export const MAX_FOUND = 5
+/** In one track, which has either sound or a picture to check. */
+export const MAX_FOUND_IN_TRACK = Math.max(SOUND_KINDS.length, PICTURE_KINDS.length) * MAX_FOUND
 
 /** Something wrong with the sound or the picture that was saved. */
 export interface Found {
