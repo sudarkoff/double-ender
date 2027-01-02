@@ -49,6 +49,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .main, .quiet { border-radius: 100px; font-weight: 700; }
 .main { min-height: 56px; padding: 0 28px; border: 0; background: var(--ink); color: #fff; font-size: 20px; }
 .quiet { min-height: 44px; padding: 0 20px; border: 2px solid currentColor; background: transparent; font-size: 17px; }
+.icon { width: 44px; padding: 0; display: grid; place-items: center; flex: none; }
+.icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.icon:disabled { opacity: 0.3; }
+.tools { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
 .huge { min-height: 88px; padding: 0 56px; font-size: 32px; }
 .record { background: var(--red); }
 [data-tone='recording'] .main { background: #fff; color: var(--burgundy); }
@@ -90,15 +94,22 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .controls .line { flex: 1 1 200px; }
 .controls .main { min-height: 48px; }
 
-.people { flex: 1 1 520px; list-style: none; margin: 0; padding: 0; }
-.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 12px 0; font-size: 19px; }
+/* A name that is being typed gets the whole line. */
+.title:has(form) { flex: 1; }
+.title { flex-wrap: nowrap; min-width: 0; }
+.between:has(> .title) { flex-wrap: nowrap; }
+.between > .title ~ * { flex: none; }
+.row > .guests { flex: 1 1 520px; }
+.people { list-style: none; margin: 0; padding: 0; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 6px 0; font-size: 19px; }
 .people .name { flex: 0 0 110px; overflow-wrap: anywhere; }
 .people .what { flex: 1 1 220px; }
 
 .rename { flex: 1; display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .rename input { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 0 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); }
 .links li { padding: 16px 0; border-top: 2px solid var(--mist-deep); font-size: 20px; }
-.links { flex: none; }
+.links + .adder { margin-top: 12px; }
+.adder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-top: 8px; }
 /* A button that takes you somewhere on this page. */
 .link { min-height: 44px; padding: 0; border: 0; background: transparent; text-decoration: underline; }
 

@@ -17,6 +17,8 @@ interface Props {
   data?: Record<string, string>
   /** What a screen reader says. */
   label?: string
+  /** Shows when the pointer rests on it. */
+  title?: string
 }
 
 /** Makes an element. Text children are never read as HTML. */
@@ -78,6 +80,28 @@ export function action(text: string, className: string, work: () => unknown, onE
     }
     button.disabled = false
   }
+  return button
+}
+
+const ICONS = {
+  link: 'M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4L12 18.4',
+  done: 'M5 12.5l4.5 4.5L19 7.5',
+  rename: 'M4 20l1-4.5L16 4.5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19 4 20M14 6.5l3.5 3.5',
+  remove: 'M4.5 7h15M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5',
+}
+
+/** Turns a button into an icon. What it does is in its label, for screen readers and when the pointer rests on it. */
+export function asIcon<B extends HTMLButtonElement>(button: B, icon: keyof typeof ICONS, label: string): B {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  path.setAttribute('d', ICONS[icon])
+  svg.append(path)
+  button.replaceChildren(svg)
+  button.classList.add('icon')
+  button.title = label
+  button.setAttribute('aria-label', label)
   return button
 }
 

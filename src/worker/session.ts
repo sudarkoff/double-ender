@@ -260,6 +260,15 @@ export class Session extends DurableObject<Env> {
     return OK
   }
 
+  /** Changes what the session is called, also after it ended. Files and links stay the same. */
+  async retitle(title: string): Promise<Answer> {
+    const session = this.#session()
+    if (!session.ok) return session
+    this.#sql.exec('UPDATE session SET title = ?', title)
+    this.#broadcast()
+    return OK
+  }
+
   async renameSelf(caller: Caller, name: string): Promise<Answer> {
     const who = await this.#authorize(caller)
     if (!who.ok) return who
@@ -787,6 +796,7 @@ export class Session extends DurableObject<Env> {
           storedToMs: Math.min(...arrived) || null,
           checked: !wasIn || checked.has(p.id),
           cutOff: wasIn && (!keptGoing(parts) || (hasLooked && !(['cam', 'mic'] as const).every((kind) => parts.some((t) => t.kind === kind)))),
+          recorded: takes.some((t) => inTake.has(`${t.id}/${p.id}`)),
           link: p.link,
         }
       })
