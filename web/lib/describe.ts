@@ -28,7 +28,8 @@ export function describePerson(p: Person, state: SessionState): { what: string; 
     if (!p.connected) return take && p.storedToMs ? 'Lost contact. Their computer goes on recording' : 'Not here'
     if (p.trouble === 'slow-camera' && p.role === 'guest') return `${p.name}’s camera has slowed down. Ask them to reload the page`
     if (p.trouble === 'struggling') return `${p.role === 'host' ? 'Your' : `${p.name}’s`} computer is struggling`
-    if (p.trouble) return TROUBLES[p.trouble]
+    // The server may be newer than this page, and know more.
+    if (p.trouble) return TROUBLES[p.trouble] ?? 'Something is wrong. Reload this page to read what it is'
     if (!p.ready) return 'Setting up'
     if (take) return 'Sound and picture are being saved'
     return p.headphones ? 'Ready' : 'Ready, but without headphones, so expect some echo'

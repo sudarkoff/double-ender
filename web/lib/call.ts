@@ -114,6 +114,7 @@ export class Call {
       onRate: (perSecond) => {
         this.#strain?.addRate(perSecond, this.clock.local())
         this.#giveWay()
+        this.#askCall()
       },
       onPiece: (track, chunk, bytes) => {
         if (track.kind === 'mic') this.#producer.add(track, chunk, bytes)
@@ -353,8 +354,13 @@ export class Call {
     if (!strain) return
     strain.tick(this.clock.local())
     this.live.shrink(strain.isSmall)
-    if (strain.isSmall) void this.live.isHeldBack().then((isHeldBack) => isHeldBack && strain.isBusy(this.clock.local())).catch(console.warn)
     if (strain.isHarmed !== this.#wasHarmed) this.#tellTrouble()
+  }
+
+  /** Whether the call finds the processor busy, which only matters once its picture is small. */
+  #askCall(): void {
+    const strain = this.#strain
+    if (strain?.isSmall) void this.live.isHeldBack().then((isHeldBack) => isHeldBack && strain.isBusy(this.clock.local())).catch(console.warn)
   }
 
   get #isAlone(): boolean {
@@ -485,6 +491,7 @@ export class Call {
     // While people are in the call, nobody is waiting for the uploads.
     this.#standstill.add(this.clock.local(), this.joined || this.takeId ? 0 : this.pending)
     this.#health.tick(this.clock.local())
+    this.#giveWay()
     void this.#keepAwake()
     // Another tab may have closed before it had sent everything. This one can do it now.
     if (this.state?.ended && this.pending === 0 && !this.me?.done && Date.now() - this.#lastRecoveryMs > 10_000) void this.#recover()

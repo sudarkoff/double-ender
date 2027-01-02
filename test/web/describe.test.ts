@@ -27,6 +27,10 @@ test('what the host reads about a person', () => {
   expect(line({ connected: false, ready: false, storedToMs: 5000 }, 1000)).toBe('Lost contact. Their computer goes on recording | Uploaded to 0:04')
 })
 
+test('a trouble that this page doesn’t know yet breaks nothing', () => {
+  expect(line({ trouble: 'aliens' as never }, 1000)).toBe('Something is wrong. Reload this page to read what it is')
+})
+
 test('during a take the host reads one line, and problems apart from it', () => {
   const george: Person = { ...sam, id: 'h', role: 'host', name: 'George', link: null }
   const kim: Person = { ...sam, id: 'k', name: 'Kim' }

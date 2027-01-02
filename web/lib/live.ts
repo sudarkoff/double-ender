@@ -57,6 +57,7 @@ export class LiveCall {
   /** What sends the microphone. Known once another sound took its place. */
   #sender: RTCRtpSender | undefined
   #isSmall = false
+  #isResizing = false
   #busy = false
   #failures = 0
   #timer: ReturnType<typeof setTimeout> | undefined
@@ -89,9 +90,11 @@ export class LiveCall {
     await this.#work()
   }
 
-  /** Sends a smaller picture, which is less work for this computer. The recording stays as it is. */
+  /**
+   * Sends a smaller picture, which is less work for this computer. The recording stays as it is.
+   * Call it again and again, because the SDK starts with the large one whenever it connects anew by itself.
+   */
   shrink(isSmall: boolean): void {
-    if (isSmall === this.#isSmall) return
     this.#isSmall = isSmall
     void this.#resize()
   }
@@ -109,15 +112,20 @@ export class LiveCall {
 
   /** If it fails, the call goes on with the picture it has. */
   async #resize(): Promise<void> {
+    if (this.#isResizing) return
+    this.#isResizing = true
     try {
+      const size = this.#isSmall ? SMALL : LARGE
       const sender = this.#videoSender
-      if (!sender) return
-      const parameters = sender.getParameters()
-      for (const encoding of parameters.encodings) Object.assign(encoding, this.#isSmall ? SMALL : LARGE)
-      await sender.setParameters(parameters)
+      const parameters = sender?.getParameters()
+      if (sender && parameters?.encodings.some((e) => e.scaleResolutionDownBy !== size.scaleResolutionDownBy)) {
+        for (const encoding of parameters.encodings) Object.assign(encoding, size)
+        await sender.setParameters(parameters)
+      }
     } catch (error) {
       console.warn(error)
     }
+    this.#isResizing = false
   }
 
   /** Brings the call in line with what is wanted, one step after another. */

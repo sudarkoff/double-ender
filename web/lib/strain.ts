@@ -1,10 +1,15 @@
 const LOW_SHARE = 0.75
+/** The recorder asks for no more, and a few faster seconds are no measure for the rest. */
+const FULL_RATE = 30
 const LOW_PIECES = 2
 const CALM_MS = 60_000
 /** So long the smaller picture gets to make a difference before the host hears of it. */
 const TRY_MS = 20_000
 const HARMED_PIECES = 3
 const BUSY_MS = 30_000
+/** A warning stays a little longer, so that it doesn't come and go. */
+const STILL_BUSY_MS = 60_000
+const GOOD_PIECES = 2
 
 /** Tells when a computer can't keep up with a take, and what has to give way. */
 export class Strain {
@@ -14,6 +19,7 @@ export class Strain {
   isHarmed = false
   #best = 0
   #low = 0
+  #good = 0
   #smallSinceMs = 0
   #times = 0
   #pressedAtMs = -Infinity
@@ -21,8 +27,10 @@ export class Strain {
 
   /** How many pictures a second the newest piece of video has. */
   addRate(perSecond: number, nowMs: number): void {
-    this.#best = Math.max(this.#best, perSecond)
-    this.#low = perSecond < this.#best * LOW_SHARE ? this.#low + 1 : 0
+    this.#best = Math.min(FULL_RATE, Math.max(this.#best, perSecond))
+    const isLow = perSecond < this.#best * LOW_SHARE
+    this.#low = isLow ? this.#low + 1 : 0
+    this.#good = isLow ? 0 : this.#good + 1
     if (this.#low >= LOW_PIECES) this.#press(nowMs)
     this.tick(nowMs)
   }
@@ -40,7 +48,7 @@ export class Strain {
 
   tick(nowMs: number): void {
     if (this.isSmall && this.#times < 2 && nowMs - this.#pressedAtMs >= CALM_MS) this.isSmall = false
-    if (this.#low === 0) this.isHarmed = false
+    if (this.#good >= GOOD_PIECES || nowMs - this.#busyAtMs > STILL_BUSY_MS) this.isHarmed = false
     else if (this.isSmall && this.#low >= HARMED_PIECES && nowMs - this.#smallSinceMs >= TRY_MS && nowMs - this.#busyAtMs <= BUSY_MS) this.isHarmed = true
   }
 

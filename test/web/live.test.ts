@@ -70,6 +70,7 @@ let live: LiveCall
 let replaced: [Track, Track][]
 /** How the video is sent, and each change to it. */
 let sizes: number[]
+let size: number
 let limit: string
 let setParameters: (p: RTCRtpSendParameters) => Promise<void>
 beforeEach(() => {
@@ -79,8 +80,9 @@ beforeEach(() => {
   scores = []
   replaced = []
   sizes = []
+  size = 3
   limit = 'none'
-  setParameters = async ({ encodings }) => void sizes.push(encodings[0]!.scaleResolutionDownBy!)
+  setParameters = async ({ encodings }) => void sizes.push((size = encodings[0]!.scaleResolutionDownBy!))
   token = async () => 'token'
   load = async () => {}
   makeMeeting = async () => new Meeting()
@@ -95,7 +97,7 @@ beforeEach(() => {
       },
     })),
     senderOf: (track) => ({ replaceTrack: async (to: unknown) => void replaced.push([track, to] as unknown as [Track, Track]),
-      getParameters: () => ({ encodings: [{ scaleResolutionDownBy: 3 }] }),
+      getParameters: () => ({ encodings: [{ scaleResolutionDownBy: size }] }),
       setParameters: (p: RTCRtpSendParameters) => setParameters(p),
       getStats: async () => new Map([['a', { type: 'outbound-rtp', qualityLimitationReason: limit }]]),
     }) as unknown as RTCRtpSender,
@@ -351,14 +353,20 @@ test('the picture shrinks and grows in the running call, and stays small in the 
   use(new Devices())
   await settle()
   expect(sizes).toEqual([6])
-  live.shrink(false)
-  live.shrink(false)
-  live.shrink(true)
-  await settle()
+  for (const isSmall of [false, false, true, true]) {
+    live.shrink(isSmall)
+    await settle()
+  }
   expect(sizes).toEqual([6, 3, 6])
+  size = 3
   use(new Devices())
   await settle()
   expect(sizes).toEqual([6, 3, 6, 6])
+  // The SDK made a new connection and said nothing.
+  size = 3
+  live.shrink(true)
+  await settle()
+  expect(sizes).toEqual([6, 3, 6, 6, 6])
   expect(meetings).toHaveLength(1)
 })
 
@@ -371,6 +379,11 @@ test('a picture that can’t shrink doesn’t end the call', async () => {
   live.shrink(true)
   await settle()
   expect(live.state).toBe('on')
+  // The next time it may work.
+  setParameters = async ({ encodings }) => void sizes.push(encodings[0]!.scaleResolutionDownBy!)
+  live.shrink(true)
+  await settle()
+  expect(sizes).toEqual([6])
   expect(meetings).toHaveLength(1)
 })
 

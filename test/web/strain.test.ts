@@ -49,7 +49,10 @@ test('the host is told when a small picture didn’t help, until the recording i
   pieces(3, 30)
   expect(pieces(6, 15, true)).toEqual([true, false])
   expect(pieces(1, 15, true)).toEqual([true, true])
-  expect(pieces(1, 30, true)).toEqual([true, false])
+  // One good piece among bad ones doesn't make it flicker.
+  expect(pieces(1, 30, true)).toEqual([true, true])
+  expect(pieces(1, 15, true)).toEqual([true, true])
+  expect(pieces(2, 30, true)).toEqual([true, false])
 })
 
 test('a camera that is slow in the dark is not a struggling computer', () => {
@@ -58,4 +61,25 @@ test('a camera that is slow in the dark is not a struggling computer', () => {
   const dark = new Strain()
   for (let i = 1; i < 40; i++) dark.addRate(10, i * 4 * SECOND)
   expect([dark.isSmall, dark.isHarmed]).toEqual([false, false])
+})
+
+test('one busy moment in a dark room is soon forgotten', () => {
+  pieces(3, 30)
+  pieces(10, 15)
+  strain.isBusy(now)
+  expect(pieces(1, 15)).toEqual([true, true])
+  expect(pieces(15, 15)).toEqual([true, false])
+})
+
+test('a few faster seconds don’t make the usual rate look bad', () => {
+  pieces(1, 60)
+  expect(pieces(20, 30, true)).toEqual([false, false])
+})
+
+test('it grows back also when no more frame rates come', () => {
+  strain.fellBehind(now)
+  strain.tick(now + 59 * SECOND)
+  expect(strain.isSmall).toBe(true)
+  strain.tick(now + 60 * SECOND)
+  expect(strain.isSmall).toBe(false)
 })
