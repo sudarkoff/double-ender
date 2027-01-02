@@ -8,7 +8,7 @@ export type Warning = Pick<Moment, 'participantId' | 'isOpen' | 'isSerious' | 'i
 const ORDER: Warning['kind'][] = ['unreadable', 'silent', 'black', 'frozen', 'distorted', 'quiet', 'blurred', 'dark', 'struggling']
 
 /** Nothing of it can be used, so it can't wait until another warning was read. */
-const isLost = ({ kind }: Pick<Warning, 'kind'>) => ['unreadable', 'silent', 'black', 'frozen'].includes(kind)
+export const isLost = ({ kind }: Pick<Warning, 'kind'>) => ['unreadable', 'silent', 'black', 'frozen'].includes(kind)
 
 const keyOf = (m: Warning) => `${m.participantId} ${m.kind}`
 
@@ -23,7 +23,7 @@ export class Warnings {
   #current: string | undefined
 
   pick(found: Warning[], nowMs: number): Warning | undefined {
-    const open = found.filter((m) => m.isSerious && m.isOpen && !m.isFine).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
+    const open = found.filter((m) => ORDER.includes(m.kind) && m.isSerious && m.isOpen && !m.isFine).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
     const current = open.find((m) => keyOf(m) === this.#current)
     const isWorse = (m: Warning) => !current || (isLost(m) && !isLost(current)) || (current.kind === 'struggling' && m.kind !== 'struggling')
     const isWaiting = (m: Warning) => nowMs - (this.#shown.get(keyOf(m)) ?? -Infinity) >= QUIET_MS

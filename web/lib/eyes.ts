@@ -6,6 +6,8 @@ import { PictureJudge } from './picture-judge.ts'
 
 /** With more on its way, a piece is passed over. The next one shows the same camera. */
 const MAX_WAITING = 1
+/** The worker must be stuck, and every piece that is sent to it takes up memory that the recording needs. */
+const STUCK = 6
 /** When the computer struggles, only one of so many is looked at. */
 const SELDOM = 4
 const TIMEOUT_MS = 10_000
@@ -57,7 +59,7 @@ export class Eyes {
   #isBroken = false
   #nextId = 0
   #sinceLast = 0
-  #finishing: (() => void)[] = []
+  #finishing: { trackIds: string[]; resolve: () => void }[] = []
 
   constructor(options: Options) {
     this.#o = options
@@ -65,6 +67,7 @@ export class Eyes {
 
   add({ trackId, takeId }: TrackRecord, chunk: ChunkMeta, bytes: ArrayBuffer): void {
     if (this.#isBroken) return
+    if (this.#waiting.size >= STUCK) return this.#break('Nobody looks at the pictures any more')
     try {
       this.#helper ??= this.#open()
       if (!this.#helper) return
@@ -81,14 +84,19 @@ export class Eyes {
 
   /** Call it when the last piece of this take was added. Resolves once everything was looked at, or takes too long. */
   async finish(takeId: string): Promise<void> {
-    if (this.#waiting.size > 0) {
-      await withTimeout(new Promise<void>((resolve) => this.#finishing.push(resolve)), TIMEOUT_MS).catch((error) => this.#break(error))
+    // The person may come back into the same take while this waits.
+    const trackIds = [...this.#tracks].filter(([, track]) => track.takeId === takeId).map(([trackId]) => trackId)
+    if (this.#isWaiting(trackIds)) {
+      await withTimeout(new Promise<void>((resolve) => this.#finishing.push({ trackIds, resolve })), TIMEOUT_MS).catch((error) => this.#break(error))
     }
-    for (const [trackId, track] of this.#tracks) {
-      if (track.takeId !== takeId) continue
+    for (const trackId of trackIds) {
       this.#tracks.delete(trackId)
       this.#helper?.postMessage({ id: -1, trackId })
     }
+  }
+
+  #isWaiting(trackIds: string[]): boolean {
+    return [...this.#waiting.values()].some((w) => trackIds.includes(w.trackId))
   }
 
   #open(): Helper | undefined {
@@ -125,10 +133,13 @@ export class Eyes {
         this.#o.onFound(track.takeId, asked.trackId, found)
       }
     }
-    if (this.#waiting.size === 0) this.#settle()
+    this.#settle()
   }
 
   #settle(): void {
-    for (const resolve of this.#finishing.splice(0)) resolve()
+    for (const f of this.#finishing.splice(0)) {
+      if (this.#isWaiting(f.trackIds)) this.#finishing.push(f)
+      else f.resolve()
+    }
   }
 }

@@ -1,4 +1,5 @@
 import type { Moment, Person, SessionState, Trouble } from '../../src/shared/protocol.ts'
+import { isLost } from './warnings.ts'
 import { joinNames, lengthText, missingText } from './describe.ts'
 
 export interface Band {
@@ -26,7 +27,7 @@ export function bandFor(state: SessionState, minutesLeft: (person: Person) => nu
 
   const open = (state.moments ?? []).filter((m) => !m.isFine)
   const moments = open.filter((m) => m.takeId === last.id)
-  if (moments.length > 0) return { tone: 'bad', title: stay, text: `${moments.some(canPlay) ? 'Listen to this' : 'Record that part again'}${before}.`, moments }
+  if (moments.length > 0) return { tone: 'bad', title: stay, text: `${moments.some(isLost) ? 'Record that part again' : moments.some(canPlay) ? 'Listen to this' : 'Check this'}${before}.`, moments }
   const broken = state.people.filter((p) => p.cutOff || (!p.done && LOST.includes(p.trouble)))
   if (last.status === 'partial' || broken.length > 0) {
     const whose = broken.map((p) => (p.role === 'host' ? 'your' : `${p.name}’s`))
@@ -96,6 +97,9 @@ export function momentText({ kind, seconds }: Moment, { name, role }: Pick<Perso
       return `${whose} recorded picture is out of focus for ${howLong}`
     case 'dark':
       return `${whose} recorded picture is much darker than at the start for ${howLong}`
+    default:
+      // Their page may be newer than this one.
+      return `Something is wrong with ${whose === 'Your' ? 'your' : whose} recording. Reload this page to read what it is`
   }
 }
 

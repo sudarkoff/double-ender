@@ -56,6 +56,13 @@ test('pictures that are all the same are frozen', () => {
   expect(see(everywhere).change).toBeUndefined()
 })
 
+test('a logo or a slide in place of a camera is neither frozen nor the measure for the rest', () => {
+  const slide = { ...see(everywhere, everywhere), light: 250 }
+  expect(judge([1, { ...slide, change: undefined }], [20, slide])).toEqual([])
+  expect(judge([20, slide], [20, good])).toEqual([])
+  expect(judge([20, slide], [3, good], [3, slide])).toMatchObject([['frozen', 92, 12, true, true]])
+})
+
 test('a picture out of focus waits until after Stop', () => {
   expect(judge([8, good], [6, soft])).toEqual([['blurred', 32, 24, true, false]])
 })

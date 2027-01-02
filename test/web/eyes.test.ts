@@ -60,6 +60,22 @@ test('the end of the take waits for the last answer, and then the track is forgo
   await eyes.finish('t')
 })
 
+test('someone who comes back into the take while it ends keeps being looked at, and nobody waits for them', async () => {
+  add(0)
+  const first = asked[0]!.id
+  const end = eyes.finish('t')
+  eyes.add({ ...cam(), trackId: 'cam-2' }, chunk(0), new ArrayBuffer(1))
+  helper.onmessage!({ data: { id: first } } as MessageEvent<Answer>)
+  await end
+  expect(asked.filter((q) => !q.bytes).map((q) => q.trackId)).toEqual(['cam-t'])
+})
+
+test('a helper that hangs during a take doesn’t pile up pieces', () => {
+  for (let seq = 0; seq < 900; seq++) add(seq)
+  expect(asked).toHaveLength(6)
+  expect(helper.isOver).toBe(true)
+})
+
 test('a helper that breaks, hangs or can’t be had holds nothing up', async () => {
   add(0)
   const end = eyes.finish('t')

@@ -165,9 +165,23 @@ describe('warnings during a take', () => {
     expect(warningText({ kind: 'frozen' }, george)).toBe('Your picture is frozen. Reload this page.')
   })
 
+  test('what this page doesn’t know yet hides nothing', () => {
+    const unknown = moment({ id: 'u', kind: 'aliens' as never, isOpen: true })
+    expect(new Warnings().pick([unknown, quiet], 0)?.kind).toBe('quiet')
+    expect(momentText(unknown, sam)).toBe('Something is wrong with Sam’s recording. Reload this page to read what it is')
+  })
+
   test('it says what to do', () => {
     expect(warningText(moment(), sam)).toBe('Sam’s microphone is distorting. Ask them to move back a little.')
     expect(warningText(moment(), george)).toBe('Your microphone is distorting. Move back a little.')
     expect(warningText(moment({ kind: 'unreadable' }), george)).toBe('Part of your sound was saved badly. Stop and record a new take.')
   })
+})
+
+test.each([
+  [['distorted'], 'Listen to this before Sam goes.'],
+  [['distorted', 'black'], 'Record that part again before Sam goes.'],
+  [['blurred', 'dark'], 'Check this before Sam goes.'],
+] as const)('with %s, the band says what to do', (kinds, text) => {
+  expect(show({ moments: kinds.map((kind, i) => moment({ id: `${i}`, kind })) })).toContain(text)
 })

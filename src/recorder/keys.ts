@@ -76,8 +76,9 @@ export class KeyPictures {
 
 function sizeAt(view: DataView, at: number): number | undefined {
   const size = view.getUint32(at)
-  if (size === 1) return at + 16 <= view.byteLength ? Number(view.getBigUint64(at + 8)) : undefined
-  return size >= 8 ? size : undefined
+  if (size !== 1) return size >= 8 ? size : undefined
+  const large = at + 16 <= view.byteLength ? Number(view.getBigUint64(at + 8)) : 0
+  return large >= 16 ? large : undefined
 }
 
 function findTrack(moov: DataView): { id: number; config: PictureConfig } | undefined {

@@ -44,6 +44,8 @@ test('pieces may end anywhere', () => {
 test('other kinds of files give nothing', () => {
   expect(new KeyPictures().add(buffer(header(box('vp09', new Uint8Array(78))), fragment(key)))).toBeUndefined()
   expect(new KeyPictures().add(buffer(fragment(key)))).toBeUndefined()
+  // Boxes that say they have no length.
+  expect(new KeyPictures().add(buffer(u32(1), text('free'), u32(0), u32(0), u32(0), text('free')))).toBeUndefined()
   const webm = new KeyPictures()
   for (let i = 0; i < 5; i++) expect(webm.add(Uint8Array.from({ length: 1000 }, (_, n) => (n * 31 + i) % 256).buffer)).toBeUndefined()
 })

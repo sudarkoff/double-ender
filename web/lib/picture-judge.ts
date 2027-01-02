@@ -24,18 +24,22 @@ interface Run {
   looks: number
 }
 
+const isStill = ({ change }: Look) => change !== undefined && change < SAME
 const middleOf = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1]!
 
 /** Decides what is wrong with one camera's picture, from one look at each piece. Some may be missing. */
 export class PictureJudge {
   #start: Look[] = []
   #runs: Run[] = []
+  /** A camera moves at some time. A logo or a slide in its place never does. */
+  #hasMoved = false
   /** What is wrong with the newest picture. */
   #now: Run | undefined
 
   add(startMs: number, endMs: number, look: Look): void {
     const kind = this.#kindOf(look)
-    if (kind !== 'black' && this.#start.length < START_LOOKS) this.#start.push(look)
+    if (look.change !== undefined && look.change >= SAME && kind !== 'black') this.#hasMoved = true
+    if (!isStill(look) && kind !== 'black' && this.#start.length < START_LOOKS) this.#start.push(look)
     if (!kind) this.#now = undefined
     else if (this.#now?.kind === kind) Object.assign(this.#now, { endMs, looks: this.#now.looks + 1 })
     else this.#runs.push((this.#now = { kind, startMs, endMs, looks: 1 }))
@@ -44,7 +48,7 @@ export class PictureJudge {
 
   #kindOf(look: Look): Kind | undefined {
     if (look.light < BLACK_LIGHT && look.spread < BLACK_SPREAD) return 'black'
-    if (look.change !== undefined && look.change < SAME) return 'frozen'
+    if (isStill(look)) return this.#hasMoved ? 'frozen' : undefined
     if (this.#start.length < START_LOOKS) return undefined
     const usual = (of: (l: Look) => number) => middleOf(this.#start.map(of))
     const isSoft = (part: 'sharpest' | 'middle') =>
