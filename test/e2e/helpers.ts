@@ -152,8 +152,11 @@ export async function record(host: Page, ...others: Page[]) {
 }
 
 /** Ends the call from the calm screen and waits until everything is in. */
+/** The button moves into the band after a take, maybe just when it should be clicked. */
+export const endCall = (host: Page) => expect(() => button(host, 'End the call').click({ timeout: 2000 })).toPass({ timeout: 60_000 })
+
 export async function end(host: Page, guest: Page) {
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(guest, /All done/)
   await heading(host, 'Everything is here')
 }

@@ -66,11 +66,14 @@ let token: () => Promise<string | null>
 let scores: object[]
 let load: () => Promise<void>
 let live: LiveCall
+/** For each change, the microphone that was sent at first, and what is sent now. */
+let replaced: [Track, Track][]
 beforeEach(() => {
   vi.useFakeTimers()
   inits = []
   meetings = []
   scores = []
+  replaced = []
   token = async () => 'token'
   load = async () => {}
   makeMeeting = async () => new Meeting()
@@ -84,6 +87,7 @@ beforeEach(() => {
         return meeting as never
       },
     })),
+    senderOf: (track) => ({ replaceTrack: async (to: unknown) => void replaced.push([track, to] as unknown as [Track, Track]) }) as unknown as RTCRtpSender,
     onChange: () => {},
     onScore: (score) => scores.push(score),
   })
@@ -303,20 +307,18 @@ test('passes on how well our own picture and sound get through', async () => {
   expect(scores).toEqual([{ kind: 'video', score: 4, lossPercent: 7 }])
 })
 
-test('another sound takes the place of the microphone for a while, and the picture stays as it is', async () => {
+test('another sound takes the place of the microphone for a while, inside the same stream', async () => {
   const devices = new Devices()
   use(devices)
   await settle()
-  const [meeting] = meetings
-  const picture = meeting!.sent.video
+  const before = { ...meetings[0]!.sent }
   const clip = new Track('audio')
   await live.useSound(clip as unknown as MediaStreamTrack)
-  expect(meeting!.sent).toEqual({ video: picture, audio: clip })
-  expect(devices.audio.copies.map((t) => t.stopped)).toEqual([true])
+  expect(replaced).toEqual([[before.audio, clip]])
   await live.useSound(null)
-  expect(meeting!.sent).toEqual({ video: picture, audio: devices.audio.copies[1] })
-  expect(devices.audio.copies.map((t) => t.stopped)).toEqual([true, false])
-  expect(devices.audio.stopped).toBe(false)
+  expect(replaced).toEqual([[before.audio, clip], [before.audio, before.audio]])
+  expect(meetings[0]!.sent).toEqual(before)
+  expect([before.audio!.stopped, devices.audio.stopped]).toEqual([false, false])
   expect(meetings).toHaveLength(1)
 })
 
@@ -330,4 +332,5 @@ test('a sound that should end while the call is away doesn’t come back with it
   await settle(10_000)
   expect(meetings).toHaveLength(2)
   expect(meetings[1]!.sent.audio).toBe(devices.audio.copies.at(-1))
+  expect(replaced).toHaveLength(1)
 })

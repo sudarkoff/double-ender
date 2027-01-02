@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { button, end, fetchTakes, heading, killBrowser, openBrowser, openPage, record, SECONDS, startCall, test, TOKEN, URL } from './helpers.ts'
+import { endCall, button, end, fetchTakes, heading, killBrowser, openBrowser, openPage, record, SECONDS, startCall, test, TOKEN, URL } from './helpers.ts'
 
 /** The spec asks for 5 minutes: OFFLINE_SECONDS=300 */
 const OFFLINE = Number(process.env.OFFLINE_SECONDS ?? 40)
@@ -39,7 +39,7 @@ test('a guest’s browser is killed with pieces unsent: the host can finish with
   await killBrowser('guest')
   await expect(host.locator('.notice')).toContainText('Sam: Lost contact')
   await button(host, 'Stop').click()
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(host, 'Waiting for Sam')
   await button(host, 'Finish with what’s here').click()
   await heading(host, /^Missing \d+ seconds$|^Incomplete$/)
