@@ -65,7 +65,7 @@ export function missingSeqs(track: StoredTrack): number[] {
 }
 
 /** False when a camera or microphone stopped for good before the take did. A later track makes up for an earlier one. */
-const keptGoing = (tracks: StoredTrack[]) =>
+export const keptGoing = (tracks: Pick<StoredTrack, 'ended' | 'participantId' | 'kind' | 'startedAtMs'>[]) =>
   tracks.every(
     (t) =>
       t.ended === 'stopped' ||

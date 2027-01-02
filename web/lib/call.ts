@@ -60,6 +60,8 @@ export class Call {
   readonly #producer: Producer
   /** Takes this computer recorded in and is still looking at. */
   readonly #checking = new Map<string, Promise<void>>()
+  /** Takes that it couldn't look at in full. The host is never told that they are fine. */
+  readonly #unchecked = new Set<string>()
   readonly #onChange: () => void
   #socket: SessionSocket | undefined
   #most = 0
@@ -74,7 +76,12 @@ export class Call {
   private constructor(store: Store, onChange: () => void) {
     this.#store = store
     this.#onChange = () => {
-      if (this.#opened) onChange()
+      try {
+        if (this.#opened) onChange()
+      } catch (error) {
+        // Recording must go on, whatever is wrong with the page.
+        console.error(error)
+      }
     }
     this.#producer = new Producer({
       read: (trackId, seq) => store.bytes(trackId, seq),
@@ -303,25 +310,32 @@ export class Call {
   /** Hears how loud everyone is, to compare it with what is saved. */
   #listen(): void {
     try {
-      this.#levels.start(() => this.clock.now(), () => this.media?.getAudioTracks()[0], () => this.live.others.values())
+      this.#levels.start(() => this.clock.now(), () => this.media?.getAudioTracks()[0], () => (this.live.state === 'on' || this.#isAlone ? this.live.others.values() : undefined))
     } catch (error) {
       // The recording goes on, and there is less to compare.
       console.error(error)
     }
   }
 
+  get #isAlone(): boolean {
+    return this.state?.people.filter((p) => p.connected).length === 1
+  }
+
   #finishChecks(takeId: string): void {
     this.#levels.stop()
-    this.#checking.set(takeId, this.#producer.finish(takeId).then(() => {
-      this.#checking.delete(takeId)
+    const work: Promise<void> = this.#producer.finish(takeId).then((isAll) => {
+      if (!isAll) this.#unchecked.add(takeId)
+      if (this.#checking.get(takeId) === work) this.#checking.delete(takeId)
       this.#tellChecked()
-    }))
+    })
+    this.#checking.set(takeId, work)
   }
 
   /** Also for a take that this page had no part in, for example after a reload. Then there is nothing left to look at here. */
   #tellChecked(): void {
     const last = this.state?.take ? undefined : this.state?.takes.at(-1)
-    if (last && this.takeId !== last.id && !this.#checking.has(last.id)) this.#socket?.reportChecked(last.id)
+    // An earlier take counts too, because the host is about to let people go.
+    if (last && this.takeId !== last.id && this.#checking.size === 0 && !this.#unchecked.has(last.id)) this.#socket?.reportChecked(last.id)
   }
 
   #remember(patch: Partial<Membership>): void {

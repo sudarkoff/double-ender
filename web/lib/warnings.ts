@@ -4,6 +4,9 @@ const QUIET_MS = 5 * 60_000
 /** What spoils the most comes first. */
 const ORDER: Found['kind'][] = ['unreadable', 'silent', 'distorted', 'quiet']
 
+/** Nothing of it can be used, so it can't wait until another warning was read. */
+const isLost = ({ kind }: Moment) => kind === 'unreadable' || kind === 'silent'
+
 const keyOf = (m: Moment) => `${m.participantId} ${m.kind}`
 
 /** Picks the one problem that interrupts the host now. */
@@ -14,7 +17,10 @@ export class Warnings {
 
   pick(moments: Moment[], nowMs: number): Moment | undefined {
     const open = moments.filter((m) => m.isSerious && m.isOpen && !m.isFine).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
-    const moment = open.find((m) => keyOf(m) === this.#current) ?? open.find((m) => nowMs - (this.#shown.get(keyOf(m)) ?? -Infinity) >= QUIET_MS)
+    const current = open.find((m) => keyOf(m) === this.#current)
+    const isWorse = (m: Moment) => !current || (isLost(m) && !isLost(current))
+    const isWaiting = (m: Moment) => nowMs - (this.#shown.get(keyOf(m)) ?? -Infinity) >= QUIET_MS
+    const moment = open.find((m) => isWorse(m) && isWaiting(m)) ?? current
     this.#current = moment && keyOf(moment)
     if (this.#current) this.#shown.set(this.#current, nowMs)
     return moment

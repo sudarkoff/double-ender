@@ -90,3 +90,32 @@ test('a piece that fails to open for another reason is left out, and the rest go
 test('a take with nothing to look at is finished at once', async () => {
   await producer.finish('t')
 })
+
+test('somebody who comes back into the take starts a new track, which the end of the first leaves alone', async () => {
+  producer.add(mic(), chunk(0), first)
+  const before = producer.finish('t')
+  const again = { ...mic(), trackId: 'mic-2' }
+  producer.add(again, chunk(0, 'mic-2'), first)
+  await answer(good)
+  await answer(good)
+  expect(await before).toBe(true)
+  producer.add(again, chunk(1, 'mic-2'), new ArrayBuffer(8))
+  await settle()
+  const after = producer.finish('t')
+  await answer(good)
+  expect(await after).toBe(true)
+  expect(found).toEqual([])
+})
+
+test('a browser that never answers isn’t asked forever, and the take doesn’t count as looked at', async () => {
+  vi.useFakeTimers()
+  try {
+    for (let seq = 0; seq < 50; seq++) producer.add(mic(), chunk(seq), first)
+    const end = producer.finish('t')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(await end).toBe(false)
+    expect(opening).toHaveLength(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})

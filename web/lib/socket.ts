@@ -41,7 +41,7 @@ export class SessionSocket {
   #ready: ToServer | undefined
   #trouble: Trouble | null = null
   readonly #seqs = new Map<string, number>()
-  /** What was found in each track, and which takes were looked at in full. */
+  /** What was found in each track, which takes were looked at in full, and what the host can live with. */
   readonly #checks = new Map<string, ToServer>()
   #state: SessionState | undefined
   /** Stop or End, until a state shows that it worked. */
@@ -88,7 +88,7 @@ export class SessionSocket {
 
   /** The host has heard this moment and can live with it. */
   reportFine(moment: string): void {
-    this.#send({ type: 'fine', moment })
+    this.#sendCheck(moment, { type: 'fine', moment })
   }
 
   /** Stop and End are repeated until they have worked. A late Record would surprise everyone. */

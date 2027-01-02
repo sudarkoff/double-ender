@@ -72,3 +72,31 @@ test('good sound gets no warning, and a reload in the take doesn’t leave the b
   await button(host, 'Stop').click()
   await expect(host.locator('.band')).toContainText('You have everything', { timeout: 20_000 })
 })
+
+test('a guest’s camera dies in the take: the host is never told that they can go', async () => {
+  const { host, guest } = await startCall()
+  // A slow line, so that the uploads still go on after Stop.
+  await guest.route('**/chunks/**', async (route) => {
+    await new Promise((r) => setTimeout(r, 2000))
+    await route.continue().catch(() => {})
+  })
+  await record(host, guest)
+  await host.waitForTimeout(6 * SECONDS)
+  await guest.evaluate(() => {
+    const [camera] = (window as unknown as { testStream: MediaStream }).testStream.getVideoTracks()
+    camera!.stop()
+    camera!.dispatchEvent(new Event('ended'))
+  })
+  await host.waitForTimeout(3 * SECONDS)
+  const said: string[] = []
+  await host.exposeFunction('heard', (text: string) => said.push(text))
+  await host.evaluate(() => {
+    const tell = () => void (window as unknown as { heard(text: string): void }).heard(document.querySelector<HTMLElement>('.band:not([hidden])')?.textContent ?? '')
+    new MutationObserver(tell).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
+  await button(host, 'Stop').click()
+  await expect(host.locator('.band')).toContainText('Stay on the call')
+  await host.waitForTimeout(12 * SECONDS)
+  await expect(host.locator('.band')).toContainText('Stay on the call')
+  expect(said.filter((text) => /goodbye|everything/.test(text))).toEqual([])
+})

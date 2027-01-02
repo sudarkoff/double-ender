@@ -1,4 +1,4 @@
-import type { Moment, Person, SessionState } from '../../src/shared/protocol.ts'
+import type { Moment, Person, SessionState, Trouble } from '../../src/shared/protocol.ts'
 import { joinNames, lengthText, missingText } from './describe.ts'
 
 export interface Band {
@@ -8,8 +8,14 @@ export interface Band {
   moments: Moment[]
 }
 
-/** What the host needs to know about the last take before anybody leaves. `minutesLeft` is for someone's upload. */
-export function bandFor(state: SessionState, minutesLeft: (person: Person) => number | null): Band | undefined {
+/** With any of these, part of the recording is gone. With the others it is only late. */
+const LOST: (Trouble | null)[] = ['interrupted', 'stall', 'cam-dropped', 'refused', 'conflict', 'read-failed']
+
+/**
+ * What the host needs to know about the last take before anybody leaves. `minutesLeft` is for someone's upload.
+ * `isLate` when a computer has had long enough to check what it recorded.
+ */
+export function bandFor(state: SessionState, minutesLeft: (person: Person) => number | null, isLate = false): Band | undefined {
   const last = state.takes.at(-1)
   if (!last || state.take) return undefined
   const take = `Take ${state.takes.length}`
@@ -18,22 +24,43 @@ export function bandFor(state: SessionState, minutesLeft: (person: Person) => nu
   const before = guests.length > 0 ? ` before ${they} ${guests.length === 1 ? 'goes' : 'leaves'}` : ''
   const stay = guests.length > 0 ? 'Stay on the call' : 'Check this take'
 
-  const moments = state.moments.filter((m) => !m.isFine)
+  const open = (state.moments ?? []).filter((m) => !m.isFine)
+  const moments = open.filter((m) => m.takeId === last.id)
   if (moments.length > 0) return { tone: 'bad', title: stay, text: `${moments.some(canPlay) ? 'Listen to this' : 'Record that part again'}${before}.`, moments }
-  if (last.status === 'partial') {
-    const what = last.missingSeconds > 0 ? `${take} is missing ${missingText(last.missingSeconds)}` : `A camera or microphone stopped before ${take.toLowerCase()} was over`
+  const broken = state.people.filter((p) => p.cutOff || (!p.done && LOST.includes(p.trouble)))
+  if (last.status === 'partial' || broken.length > 0) {
+    const whose = broken.map((p) => (p.role === 'host' ? 'your' : `${p.name}’s`))
+    const what = last.missingSeconds > 0 ? `${take} is missing ${missingText(last.missingSeconds)}`
+      : broken.length > 0 ? `Part of ${joinNames(whose)} recording is missing from ${take.toLowerCase()}`
+      : `A camera or microphone stopped before ${take.toLowerCase()} was over`
     return { tone: 'bad', title: stay, text: `${what}. Record that part again${before}.`, moments }
   }
-  if (state.people.some((p) => p.connected && !p.checked)) return { tone: 'busy', title: `Checking ${take.toLowerCase()}`, text: 'This takes a moment.', moments }
+  const unchecked = state.people.filter((p) => p.checked === false)
+  if (!isLate && unchecked.some((p) => p.connected)) return { tone: 'busy', title: `Checking ${take.toLowerCase()}`, text: 'This takes a moment.', moments }
+
   const unfinished = state.people.filter((p) => !p.done)
-  const lost = unfinished.filter((p) => !p.connected && p.link !== null)
-  if (lost.length > 0)
-    return { tone: 'wait', title: `Waiting for ${joinNames(lost.map((p) => p.name))}`, text: 'Part of the recording is still on their computer. Ask them to open their link again, in the same browser.', moments }
-  if (unfinished.length > 0 || last.status === 'waiting') {
-    const title = guests.length > 0 ? 'You can say goodbye' : 'The recording is good'
-    return { tone: 'wait', title, text: `${guests.length > 0 ? 'The recording is good. ' : ''}${keepOpen(unfinished, minutesLeft)}`, moments }
+  const lost = unfinished.filter((p) => !p.connected)
+  if (lost.length > 0) {
+    const text = lost.every((p) => p.role === 'guest' && p.link === null)
+      ? 'You removed them while part of the recording was still on their computer. It can only arrive while their page is open.'
+      : 'Part of the recording is still on their computer. Ask them to open their link again, in the same browser.'
+    return { tone: 'wait', title: `Waiting for ${joinNames(lost.map((p) => p.name))}`, text, moments }
   }
-  return { tone: 'good', title: 'You have everything', text: `${take} is ${lengthText(last.durationMs)} long.${guests.length > 0 ? ' You can say goodbye.' : ''}`, moments }
+
+  // What isn't perfect, but is no reason to stay.
+  const earlier = state.takes.slice(0, -1).flatMap((t, i) => (t.status === 'partial' || open.some((m) => m.takeId === t.id) ? [`take ${i + 1}`] : []))
+  const notes = [
+    earlier.length > 0 && `There is still a problem in ${joinNames(earlier)}.`,
+    unchecked.length > 0 && `Nobody has checked ${joinNames(unchecked.map((p) => (p.role === 'host' ? 'your' : `${p.name}’s`)))} sound.`,
+  ]
+  const say = (...parts: (string | false)[]) => parts.filter(Boolean).join(' ')
+  if (unfinished.length > 0 || last.status === 'waiting') {
+    const isGood = earlier.length > 0 ? `${take} is good.` : 'The recording is good.'
+    const title = guests.length > 0 ? 'You can say goodbye' : isGood.slice(0, -1)
+    return { tone: 'wait', title, text: say(guests.length > 0 && unchecked.length === 0 && isGood, ...notes, keepOpen(unfinished, minutesLeft)), moments }
+  }
+  const title = earlier.length > 0 ? `You have all of ${take.toLowerCase()}` : 'You have everything'
+  return { tone: 'good', title, text: say(`${take} is ${lengthText(last.durationMs)} long.`, ...notes, guests.length > 0 && 'You can say goodbye.'), moments }
 }
 
 /** Who can't close their page yet, and for how long. */

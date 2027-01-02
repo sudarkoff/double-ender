@@ -4,7 +4,7 @@ import { CLOSED, type ClipTrack, type Command, CONSENT, type Found, MAX_GUESTS, 
 import type { Env } from './env.ts'
 import { readMessage } from './message.ts'
 import { Room } from './room.ts'
-import { buildManifest, hasContent, manifestKey, missingSeqs, type Participant, type StoredChunk, type StoredTrack, type Take, takeStatus, trackPrefix } from './manifest.ts'
+import { buildManifest, hasContent, keptGoing, manifestKey, missingSeqs, type Participant, type StoredChunk, type StoredTrack, type Take, takeStatus, trackPrefix } from './manifest.ts'
 
 /** Proves who is asking: the secret their browser got on joining. */
 export interface Caller {
@@ -381,7 +381,11 @@ export class Session extends DurableObject<Env> {
       t.clock && JSON.stringify(t.clock),
     )
     this.#sql.exec('INSERT OR IGNORE INTO take_people VALUES (?, ?)', t.takeId, who.participantId)
-    if (!existing) await this.#changedLate(t.takeId)
+    if (!existing) {
+      // It may be all that was missing from the take.
+      this.#broadcast('host')
+      await this.#changedLate(t.takeId)
+    }
     return OK
   }
 
@@ -552,15 +556,19 @@ export class Session extends DurableObject<Env> {
   async clip(fromMs: number, toMs: number): Promise<Answer<{ tracks: ClipTrack[] }>> {
     const session = this.#session()
     if (!session.ok) return session
-    const tracks = this.#sql
-      .exec<TrackRow>("SELECT * FROM tracks WHERE kind = 'mic' AND started_at_ms < ? ORDER BY started_at_ms", toMs)
+    // A track of an earlier take may never have ended, if its browser didn't come back.
+    const rows = this.#sql
+      .exec<TrackRow>(`SELECT * FROM tracks WHERE kind = 'mic' AND started_at_ms < ?
+        AND take_id = (SELECT id FROM takes WHERE record_pressed_at_ms <= ? ORDER BY record_pressed_at_ms DESC LIMIT 1) ORDER BY started_at_ms`, toMs, toMs)
       .toArray()
+    const tracks = rows
       .flatMap((t): ClipTrack[] => {
         const seqs = this.#sql
           .exec<{ seq: number }>('SELECT seq FROM chunks WHERE track_id = ? AND end_ms > ? AND start_ms < ? ORDER BY seq', t.id, fromMs - CLUSTER_MS, toMs)
           .toArray()
           .map((c) => c.seq)
-        const isOver = t.ended !== null && (t.stored_to_ms ?? 0) <= fromMs
+        const isReplaced = rows.some((r) => r.participant_id === t.participant_id && r.started_at_ms! > t.started_at_ms! && r.started_at_ms! <= fromMs)
+        const isOver = isReplaced || (t.ended !== null && (t.stored_to_ms ?? 0) <= fromMs)
         if (isOver) return []
         const isWhole = seqs.length > 0 && seqs.at(-1)! - seqs[0]! === seqs.length - 1
         return [{ trackId: t.id, participantId: t.participant_id, startedAtMs: t.started_at_ms!, seqs, isComplete: isWhole && (t.ended !== null || (t.stored_to_ms ?? 0) >= toMs) }]
@@ -666,11 +674,19 @@ export class Session extends DurableObject<Env> {
       ids[i]!, takeId, participantId, trackId, JSON.stringify({ kind, startMs, endMs, seconds, isOpen, isSerious })))
   }
 
-  #moments(takeId: string): Moment[] {
+  #moments(): Moment[] {
     return this.#sql
-      .exec<{ id: string; participant_id: string; found: string; fine: number }>('SELECT id, participant_id, found, fine FROM moments WHERE take_id = ?', takeId)
+      .exec<{ id: string; take_id: string; participant_id: string; found: string; fine: number; is_over: number }>(
+        // After a reload there is a new track, and nobody will say any more that what was wrong with the old one is over.
+        `SELECT m.*, EXISTS (
+           SELECT 1 FROM tracks old JOIN tracks new ON new.take_id = old.take_id AND new.participant_id = old.participant_id
+           WHERE old.id = m.track_id AND new.kind = 'mic' AND new.started_at_ms > old.started_at_ms
+         ) AS is_over FROM moments m`)
       .toArray()
-      .map((m) => ({ ...(JSON.parse(m.found) as Found), id: m.id, participantId: m.participant_id, isFine: m.fine === 1 }))
+      .map((m) => {
+        const found = JSON.parse(m.found) as Found
+        return { ...found, isOpen: found.isOpen && !m.is_over, id: m.id, takeId: m.take_id, participantId: m.participant_id, isFine: m.fine === 1 }
+      })
       .sort((a, b) => a.startMs - b.startMs)
   }
 
@@ -749,6 +765,13 @@ export class Session extends DurableObject<Env> {
         const arrived = (['cam', 'mic'] as const).map((kind) =>
           Math.max(0, ...mine.filter((t) => t.take_id === running?.id && t.kind === kind).map((t) => t.stored_to_ms ?? 0)))
         const socket = sockets.get(p.id)
+        const wasIn = last !== undefined && inTake.has(`${last.id}/${p.id}`)
+        const parts = mine
+          .filter((t) => t.take_id === last?.id && (t.ended === null || expected(t) > 0))
+          // One that hasn't ended may still do so well.
+          .map((t) => ({ participantId: p.id, kind: t.kind, startedAtMs: t.started_at_ms, ended: t.ended ?? ('stopped' as const) }))
+        // Before that, a track may only not have been announced yet.
+        const hasLooked = socket !== undefined && checked.has(p.id)
         return {
           id: p.id,
           role: p.role,
@@ -762,7 +785,8 @@ export class Session extends DurableObject<Env> {
           stored: cams.reduce((n, t) => n + t.stored, 0),
           done: takes.filter((t) => t !== running && inTake.has(`${t.id}/${p.id}`)).every(isIn),
           storedToMs: Math.min(...arrived) || null,
-          checked: checked.has(p.id),
+          checked: !wasIn || checked.has(p.id),
+          cutOff: wasIn && (!keptGoing(parts) || (hasLooked && !(['cam', 'mic'] as const).every((kind) => parts.some((t) => t.kind === kind)))),
           link: p.link,
         }
       })
@@ -775,7 +799,7 @@ export class Session extends DurableObject<Env> {
       takes: takes.filter((t) => t !== running).map((t) => ({ id: t.id, status: t.status, missingSeconds: t.missing_seconds, startedAtMs: t.record_pressed_at_ms, durationMs: lengthMs(t, tracks) })),
       people,
       backup: this.#room.backup,
-      moments: this.#moments((running ?? last)?.id ?? ''),
+      moments: this.#moments(),
     }
   }
 

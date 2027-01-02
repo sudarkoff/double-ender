@@ -109,6 +109,18 @@ describe('distorted', () => {
     expect(judge.found.length).toBeLessThanOrEqual(5)
   })
 
+  test('many short ones never add up to a long one, and a serious one is not lost among them', () => {
+    for (let i = 0; i < 8; i++) {
+      piece({ clipped: 3 })
+      many(20)
+    }
+    expect(judge.found).toHaveLength(5)
+    for (const f of judge.found) expect(f).toMatchObject({ isSerious: false, seconds: 1 })
+    many(3, { clipped: 5 })
+    expect(judge.found.at(-1)).toMatchObject({ isSerious: true, isOpen: true })
+    expect(judge.found).toHaveLength(5)
+  })
+
   test('a piece that comes late finds its place', () => {
     piece({ clipped: 5 })
     many(2)

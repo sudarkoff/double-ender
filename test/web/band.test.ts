@@ -5,16 +5,16 @@ import { Warnings, warningText } from '../../web/lib/warnings.ts'
 
 const person = (name: string, over: Partial<Person> = {}): Person => ({
   id: name, role: name === 'George' ? 'host' : 'guest', name, joined: true, connected: true, ready: true, headphones: true, trouble: null,
-  chunks: 0, stored: 0, done: true, storedToMs: null, checked: true, link: name === 'George' ? null : 'abcd', ...over,
+  chunks: 0, stored: 0, done: true, storedToMs: null, checked: true, cutOff: false, link: name === 'George' ? null : 'abcd', ...over,
 })
 const moment = (over: Partial<Moment> = {}): Moment => ({
-  id: 'm', participantId: 'Sam', kind: 'distorted', startMs: 900, endMs: 1900, seconds: 12, isOpen: true, isSerious: true, isFine: false, ...over,
+  id: 'm', takeId: 't', participantId: 'Sam', kind: 'distorted', startMs: 900, endMs: 1900, seconds: 12, isOpen: true, isSerious: true, isFine: false, ...over,
 })
 const [george, sam] = [person('George'), person('Sam')]
 const take: TakeSummary = { id: 't', status: 'complete', missingSeconds: 0, startedAtMs: 0, durationMs: 42 * 60_000 }
-const show = (over: Partial<SessionState> = {}, minutes: number | null = 4) => {
+const show = (over: Partial<SessionState> = {}, minutes: number | null = 4, isLate = false) => {
   const state = { take: null, takes: [take], people: [george, sam], moments: [], ...over } as unknown as SessionState
-  const band = bandFor(state, () => minutes)
+  const band = bandFor(state, () => minutes, isLate)
   return band && [band.tone, band.title, band.text]
 }
 
@@ -46,7 +46,7 @@ describe('after Stop', () => {
   })
 
   test('a guest who left when everything was in is no reason to wait', () => {
-    expect(show({ people: [george, person('Sam', { connected: false, checked: false })] })![0]).toBe('good')
+    expect(show({ people: [george, person('Sam', { connected: false })] })![0]).toBe('good')
   })
 
   test('a computer is still looking at what it recorded', () => {
@@ -66,6 +66,42 @@ describe('after Stop', () => {
     expect(show({ takes: [{ ...take, status: 'partial' }] })![2]).toBe('A camera or microphone stopped before take 1 was over. Record that part again before Sam goes.')
   })
 
+  test('a camera or microphone that died is not good, though uploads still go on', () => {
+    const waiting = { takes: [{ ...take, status: 'waiting' as const }] }
+    const gone = 'Part of Sam’s recording is missing from take 1. Record that part again before Sam goes.'
+    for (const over of [{ trouble: 'interrupted', done: false }, { trouble: 'refused', done: false }, { cutOff: true, done: false }, { cutOff: true }] as const)
+      expect(show({ ...waiting, people: [george, person('Sam', over)] })).toEqual(['bad', 'Stay on the call', gone])
+    // The uploads of an earlier recording, or a disk that is full, lose nothing.
+    for (const trouble of ['auth', 'disk-full', 'slow-camera'] as const)
+      expect(show({ ...waiting, people: [george, person('Sam', { trouble, done: false })] })![0]).toBe('wait')
+    expect(show({ people: [george, person('Sam', { trouble: 'interrupted' })] })![0]).toBe('good')
+  })
+
+  test('an earlier take that isn’t good is not forgotten', () => {
+    const first: TakeSummary = { ...take, id: 's', status: 'partial', missingSeconds: 1200 }
+    const text = 'Take 2 is 42 minutes long. There is still a problem in take 1. You can say goodbye.'
+    expect(show({ takes: [first, take] })).toEqual(['good', 'You have all of take 2', text])
+    expect(show({ takes: [{ ...take, id: 's' }, take], moments: [moment({ takeId: 's' })] })).toEqual(['good', 'You have all of take 2', text])
+    expect(show({ takes: [first, { ...take, status: 'waiting' }], people: [george, person('Sam', { done: false })] })![2]).toBe(
+      'Take 2 is good. There is still a problem in take 1. Sam has to keep their page open for about 4 minutes.')
+  })
+
+  test('a removed guest with something left is not good', () => {
+    expect(show({ people: [george, person('Sam', { link: null, connected: false, done: false })] })!.slice(0, 2)).toEqual(['wait', 'Waiting for Sam'])
+  })
+
+  test('sound that nobody looked at is not called good', () => {
+    expect(show({ people: [george, person('Sam', { connected: false, checked: false })] })![2]).toBe('Take 1 is 42 minutes long. Nobody has checked Sam’s sound. You can say goodbye.')
+    expect(show({ people: [george, person('Sam', { checked: false })] }, 4, true)![0]).toBe('good')
+    expect(show({ people: [george, person('Sam', { checked: false, done: false })] }, 4, true)![2]).toBe('Nobody has checked Sam’s sound. Sam has to keep their page open for about 4 minutes.')
+  })
+
+  test('a server from before this existed breaks nothing', () => {
+    const old = person('Sam') as Partial<Person>
+    delete old.checked
+    expect(show({ moments: undefined, people: [george, old as Person] })![0]).toBe('good')
+  })
+
   test('what is wrong, in words', () => {
     expect(momentText(moment(), sam)).toBe('Sam’s recorded sound is distorted for 12 seconds')
     expect(momentText(moment({ kind: 'quiet', seconds: 180 }), george)).toBe('Your recorded sound is far too quiet for 3 minutes')
@@ -82,7 +118,10 @@ describe('warnings during a take', () => {
     expect(warnings.pick([quiet, moment()], 0)?.kind).toBe('distorted')
     expect(warnings.pick([quiet], 1000)?.kind).toBe('quiet')
     // Another one doesn't push it away.
-    expect(warnings.pick([quiet, moment({ kind: 'silent' })], 2000)?.kind).toBe('quiet')
+    expect(warnings.pick([quiet, moment()], 2000)?.kind).toBe('quiet')
+    // Unless nothing is being saved.
+    expect(warnings.pick([quiet, moment({ kind: 'silent' })], 3000)?.kind).toBe('silent')
+    expect(warnings.pick([quiet, moment({ kind: 'silent' })], 4000)?.kind).toBe('silent')
   })
 
   test('only what is serious and still going on', () => {

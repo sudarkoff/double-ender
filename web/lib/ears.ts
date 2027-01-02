@@ -3,6 +3,8 @@ import type { Other } from './live.ts'
 import { toDb } from './sound.ts'
 
 const TICK_MS = 100
+/** Ten minutes, for what is still to be looked at from the take before. */
+const MAX_OLD = 6000
 
 /** Tells how loud tracks are. It only listens, and their sound is played elsewhere. */
 export class Ears {
@@ -67,15 +69,17 @@ export class LiveLevels {
   #levels: Live[] = []
   #stop: (() => void) | undefined
 
-  start(now: () => number, mine: () => MediaStreamTrack | undefined, others: () => Iterable<Other>): void {
+  /** `others` gives nothing when they can't be heard here, because people meet in another app. */
+  start(now: () => number, mine: () => MediaStreamTrack | undefined, others: () => Iterable<Other> | undefined): void {
     this.stop()
-    this.#levels = []
+    this.#levels = this.#levels.slice(-MAX_OLD)
     this.#stop = listen((ears) => {
       if (!ears.isOn) return
-      const levels = ears.levels([['', mine()], ...[...others()].map((o) => [o.id, o.audio] as const)])
+      const heard = others()
+      const levels = ears.levels([['', mine()], ...[...(heard ?? [])].map((o) => [o.id, o.audio] as const)])
       const own = levels.get('')!
       levels.delete('')
-      this.#levels.push({ atMs: now(), mine: own, others: Math.max(-120, ...levels.values()) })
+      this.#levels.push({ atMs: now(), mine: own, others: heard ? Math.max(-120, ...levels.values()) : 0 })
     })
   }
 

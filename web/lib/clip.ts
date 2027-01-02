@@ -48,6 +48,8 @@ export function playClip(buffer: AudioBuffer, onEnd: () => void, live?: { call: 
   const stop = () => {
     if (isOver) return
     isOver = true
+    // At once, because a take may be about to start. Giving the microphone back can take a while.
+    player.disconnect()
     // The microphone is back in the call before this sound goes away.
     void (live?.call.useSound(null) ?? Promise.resolve()).catch(console.error).finally(() => context.close())
     onEnd()

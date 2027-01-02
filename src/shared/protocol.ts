@@ -44,6 +44,7 @@ export interface Found {
 
 export interface Moment extends Found {
   id: string
+  takeId: string
   participantId: string
   /** The host has said that it doesn't matter. */
   isFine: boolean
@@ -86,8 +87,10 @@ export interface Person {
   done: boolean
   /** Server time up to which their part of the running take has arrived. */
   storedToMs: number | null
-  /** Their computer has looked at all it recorded in the last take that was stopped. */
+  /** Their computer has looked at all it recorded in the last take that was stopped, or they weren't in it. */
   checked: boolean
+  /** A camera or microphone of theirs is missing from that take, or stopped before it was over. */
+  cutOff: boolean
   /** The first letters of the hash of the guest's link. Null when they were removed. Only the host is told. */
   link: string | null
 }
@@ -106,7 +109,7 @@ export interface SessionState {
   people: Person[]
   /** Only the host is told. For guests it is always 'off'. */
   backup: Backup
-  /** What was found in the running take, or else in the last one. Only the host is told. */
+  /** What was found in every take. Only the host is told. */
   moments: Moment[]
 }
 

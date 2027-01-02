@@ -5,7 +5,7 @@ import type { Window } from './sound.ts'
 export interface Live {
   atMs: number
   mine: number
-  /** The loudest of the other people in the call. */
+  /** The loudest of the other people in the call, or 0 when they can't be heard here and may be talking. */
   others: number
 }
 
@@ -104,29 +104,37 @@ export class SoundJudge {
 
   /** Everything worth telling so far. */
   get found(): Found[] {
-    return FOUND_KINDS.flatMap((kind) => {
-      for (let gap = GAP_MS; ; gap *= 2) {
-        const moments = merge(this.#hits[kind], gap).filter((m) => kind !== 'distorted' || m.amount >= MIN_DISTORTED)
-        if (moments.length > MAX_FOUND) continue
-        return moments.map(({ startMs, endMs, amount }) => ({
-          kind,
-          startMs: Math.round(startMs),
-          endMs: Math.round(endMs),
-          // Distortion comes and goes within a word, and nobody hears it as tenths of a second.
-          seconds: Math.max(1, Math.round((kind === 'distorted' ? endMs - startMs : amount * WINDOW_MS) / 1000)),
-          isOpen: this.#lastMs - endMs <= GAP_MS,
-          isSerious: kind !== 'distorted' || (amount >= SERIOUS_DISTORTED && endMs - startMs > SERIOUS_MS),
+    return FOUND_KINDS.flatMap((kind) =>
+      merge(this.#hits[kind])
+        .filter((m) => kind !== 'distorted' || m.amount >= MIN_DISTORTED)
+        .map(({ startMs, endMs, amount }) => ({
+          amount,
+          found: {
+            kind,
+            startMs: Math.round(startMs),
+            endMs: Math.round(endMs),
+            // Distortion comes and goes within a word, and nobody hears it as tenths of a second.
+            seconds: Math.max(1, Math.round((kind === 'distorted' ? endMs - startMs : amount * WINDOW_MS) / 1000)),
+            isOpen: this.#lastMs - endMs <= GAP_MS,
+            isSerious: kind !== 'distorted' || (amount >= SERIOUS_DISTORTED && endMs - startMs > SERIOUS_MS),
+          },
         }))
-      }
-    })
+        // With too many, the one that goes on now and the worst ones matter.
+        .sort((a, b) => rank(b.found) - rank(a.found) || b.amount - a.amount)
+        .slice(0, MAX_FOUND)
+        .map((m) => m.found)
+        .sort((a, b) => a.startMs - b.startMs),
+    )
   }
 }
 
-function merge(hits: Hit[], gapMs: number): Hit[] {
+const rank = (f: Found) => (f.isSerious ? 2 : 0) + (f.isSerious && f.isOpen ? 1 : 0)
+
+function merge(hits: Hit[]): Hit[] {
   const merged: Hit[] = []
   for (const hit of [...hits].sort((a, b) => a.startMs - b.startMs)) {
     const last = merged.at(-1)
-    if (!last || hit.startMs - last.endMs > gapMs) merged.push({ ...hit })
+    if (!last || hit.startMs - last.endMs > GAP_MS) merged.push({ ...hit })
     else {
       last.endMs = Math.max(last.endMs, hit.endMs)
       last.amount += hit.amount
