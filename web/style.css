@@ -49,8 +49,14 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .main, .quiet { border-radius: 100px; font-weight: 700; }
 .main { min-height: 56px; padding: 0 28px; border: 0; background: var(--ink); color: #fff; font-size: 20px; }
 .quiet { min-height: 44px; padding: 0 20px; border: 2px solid currentColor; background: transparent; font-size: 17px; }
-.huge { min-height: 88px; padding: 0 56px; font-size: 32px; }
-.record { background: var(--red); }
+.icon { width: 44px; padding: 0; display: grid; place-items: center; flex: none; }
+.icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.icon:disabled { opacity: 0.3; }
+.tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-left: auto; }
+/* Record and stop, as on a camera. */
+.round { flex: none; width: 96px; height: 96px; margin-left: 12px; padding: 7px; border: 5px solid var(--ink); border-radius: 50%; background: transparent; display: grid; place-items: center; }
+.round span { width: 100%; height: 100%; border-radius: 50%; background: var(--red); }
+.round.stop span { width: 46%; height: 46%; border-radius: 6px; }
 [data-tone='recording'] .main { background: #fff; color: var(--burgundy); }
 [data-tone='done'] .main { background: #fff; color: var(--green); }
 
@@ -90,15 +96,22 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .controls .line { flex: 1 1 200px; }
 .controls .main { min-height: 48px; }
 
-.people { flex: 1 1 520px; list-style: none; margin: 0; padding: 0; }
-.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 12px 0; font-size: 19px; }
+/* A name that is being typed gets the whole line. */
+.title:has(form) { flex: 1; }
+.title { flex-wrap: nowrap; min-width: 0; }
+.between:has(> .title) { flex-wrap: nowrap; }
+.between > .title ~ * { flex: none; }
+.row > .guests { flex: 1 1 520px; }
+.people { list-style: none; margin: 0; padding: 0; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 6px 0; font-size: 19px; }
 .people .name { flex: 0 0 110px; overflow-wrap: anywhere; }
 .people .what { flex: 1 1 220px; }
 
 .rename { flex: 1; display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .rename input { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 0 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); }
 .links li { padding: 16px 0; border-top: 2px solid var(--mist-deep); font-size: 20px; }
-.links { flex: none; }
+.links + .adder { margin-top: 12px; }
+.adder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-top: 8px; }
 /* A button that takes you somewhere on this page. */
 .link { min-height: 44px; padding: 0; border: 0; background: transparent; text-decoration: underline; }
 
@@ -147,12 +160,16 @@ legend { padding: 0; }
 .sessions a { flex: 1 1 320px; font-size: 26px; font-weight: 700; overflow-wrap: anywhere; }
 .sessions time { flex: 0 0 190px; }
 .sessions .length { flex: 0 0 150px; }
-.sessions .length:empty { display: none; }
-.badge { flex: 0 0 210px; padding: 8px 14px; border-radius: 18px; text-align: center; font-size: 17px; font-weight: 700; background: #fff; color: var(--ink); }
-.badge[data-tone='uploading'] { background: var(--yellow); }
-.badge[data-tone='done'] { background: var(--green); color: #fff; }
-.badge[data-tone='recording'] { background: var(--burgundy); color: #fff; }
-.badge[data-tone='missing'] { background: var(--ink); color: #fff; }
+@media (max-width: 1100px) { .sessions .length:empty { display: none; } }
+/* The question fits on the line, with the harmless button where the icon was. */
+.sessions li:has(.asking) > :is(time, .length, .badge) { display: none; }
+/* Plain words with a dot, so that it doesn't look like something to press. */
+.badge { flex: 0 0 190px; display: flex; align-items: center; gap: 10px; }
+.badge::before { content: ''; flex: none; width: 12px; height: 12px; border: 2px solid var(--ink); border-radius: 50%; }
+.badge[data-tone='uploading']::before { background: var(--yellow); }
+.badge[data-tone='done']::before { border-color: var(--green); background: var(--green); }
+.badge[data-tone='missing'] { font-weight: 700; }
+.badge[data-tone='missing']::before { border-color: var(--red); background: var(--red); }
 .notice .quiet { flex: none; }
 .notice { padding: 14px 18px; border-radius: 12px; background: var(--ink); color: #fff; max-width: none; }
 .notice:empty { display: none; }

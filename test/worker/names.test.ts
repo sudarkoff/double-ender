@@ -38,6 +38,38 @@ test('the host can rename everyone, and nobody else can', async () => {
   expect(await names(george)).toEqual(['Geo', 'Samuel'])
 })
 
+test('the host can rename a session before and after it ends, and nobody else can', async () => {
+  const { sessionId, host: george, guest } = await newSession()
+  const browser = await connect(george)
+  const rename = (title: unknown) => host(`/${sessionId}`, 'PUT', { title })
+  await json(rename('  Sam, on hiring '))
+  expect((await browser.state()).title).toBe('Sam, on hiring')
+  await json(host(`/${sessionId}/finish`))
+  browser.send({ type: 'end' })
+  expect(await browser.state()).toMatchObject({ ended: true })
+  await json(rename('Episode 12'))
+  expect(await browser.state()).toMatchObject({ ended: true, title: 'Episode 12' })
+  const list = await json<{ sessionId: string; title: string }[]>(host('', 'GET'))
+  expect(list.find((s) => s.sessionId === sessionId)).toMatchObject({ title: 'Episode 12' })
+  for (const bad of ['', ' ', 'x'.repeat(201), 'a\nb', 5]) expect([bad, await status(rename(bad))]).toEqual([bad, 400])
+  expect(await status(call(`/host/api/sessions/${sessionId}`, guest.secret, { method: 'PUT', body: '{"title":"Mine"}' }))).toBe(401)
+  await json(host(`/${sessionId}`, 'DELETE'))
+  expect(await status(rename('Gone'))).toBe(410)
+})
+
+test('the page knows who is in a take, from its start and for good', async () => {
+  const { sessionId, session, host: george, guest } = await newSession()
+  await json(host(`/${sessionId}/invites`, 'POST', { name: 'Mike' }))
+  const browser = await connect(george)
+  const recorded = async () => (await browser.state()).people.map((p) => p.recorded)
+  expect(await recorded()).toEqual([false, false, false])
+  const answer = await session.startTake([george.participantId, guest.participantId])
+  if (!answer.ok) throw new Error('No take')
+  expect(await recorded()).toEqual([true, true, false])
+  await session.stopTake(answer.takeId)
+  expect(await recorded()).toEqual([true, true, false])
+})
+
 test('a take keeps the names it was recorded with', async () => {
   const { sessionId, session, host: george, guest } = await newSession()
   const people = async () => {

@@ -158,3 +158,21 @@ test('the host is told which link works, and guests are not', async () => {
   await host(invite, 'DELETE')
   await expect.poll(() => links(page)).toEqual([null, null])
 })
+
+test('only a session without takes is deleted as an empty one', async () => {
+  const { sessionId, session, host: george } = await newSession()
+  const remove = () => status(host(`/${sessionId}?only=empty`, 'DELETE'))
+  const answer = await session.startTake([george.participantId])
+  if (!answer.ok) throw new Error('No take')
+  // The list may have been open since before the take.
+  expect(await remove()).toBe(409)
+  await session.stopTake(answer.takeId)
+  expect(await remove()).toBe(409)
+  expect(await status(host(`/${sessionId}/join`))).toBe(200)
+  const empty = await newSession()
+  expect(await status(host(`/${empty.sessionId}?only=empty`, 'DELETE'))).toBe(200)
+  expect(await status(host(`/${empty.sessionId}/join`))).toBe(410)
+  const list = await json<Summary[]>(host('', 'GET'))
+  expect(list.map((s) => s.sessionId)).toContain(sessionId)
+  expect(list.map((s) => s.sessionId)).not.toContain(empty.sessionId)
+})

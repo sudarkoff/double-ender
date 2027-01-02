@@ -5,7 +5,7 @@ import { struggling, Warnings, warningText } from '../../web/lib/warnings.ts'
 
 const person = (name: string, over: Partial<Person> = {}): Person => ({
   id: name, role: name === 'George' ? 'host' : 'guest', name, joined: true, connected: true, ready: true, headphones: true, trouble: null,
-  chunks: 0, stored: 0, done: true, storedToMs: null, checked: true, cutOff: false, link: name === 'George' ? null : 'abcd', ...over,
+  chunks: 0, stored: 0, done: true, storedToMs: null, checked: true, cutOff: false, recorded: false, link: name === 'George' ? null : 'abcd', ...over,
 })
 const moment = (over: Partial<Moment> = {}): Moment => ({
   id: 'm', takeId: 't', participantId: 'Sam', kind: 'distorted', startMs: 900, endMs: 1900, seconds: 12, isOpen: true, isSerious: true, isFine: false, ...over,

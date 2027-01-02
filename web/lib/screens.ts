@@ -171,6 +171,8 @@ export function takeScreen(...controls: (HTMLElement | false)[]) {
 
 interface SetupOptions {
   call: Call
+  /** For the browser tab, if it isn't the heading. */
+  title?: string
   heading: string
   button: string
   /** Two people may share this computer, each with their own microphone. */
@@ -183,7 +185,7 @@ interface SetupOptions {
 }
 
 /** Choosing and checking the camera and microphone. */
-export function setupScreen({ call, heading, button, canBeTwo, top, extra, updateExtra }: SetupOptions): Screen {
+export function setupScreen({ call, heading, title = heading, button, canBeTwo, top, extra, updateExtra }: SetupOptions): Screen {
   const devices: Devices = {
     headphones: call.member?.headphones ?? true,
     ...(call.member?.camera && { camera: call.member.camera }),
@@ -306,7 +308,7 @@ export function setupScreen({ call, heading, button, canBeTwo, top, extra, updat
 
   return {
     tone: 'calm',
-    title: heading,
+    title,
     element: h('main', {},
       top,
       h('div', { className: 'split' },

@@ -11,12 +11,18 @@ test('the host removes a guest and lets them back in with a new link', async () 
   // Chrome takes back every permission that isn't in the list, and with it the camera.
   await hostBrowser.grantPermissions(['camera', 'microphone', 'clipboard-read', 'clipboard-write'], { origin: URL })
   const sam = line(host, 'Sam')
-  await expect(line(host, 'George').getByRole('button', { name: /Remove/ })).toHaveCount(0)
+  await expect(line(host, 'George').getByRole('button', { name: 'Hosts can’t be removed' })).toBeDisabled()
   await button(host, 'Copy Sam’s link').click()
   await expect.poll(() => copied(host)).toBe(link)
+  // The same three buttons are on every line, one below the other, and those that do nothing are off.
+  const columns = (name: string) => line(host, name).getByRole('button').evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().x)))
+  expect(await columns('George')).toHaveLength(3)
+  expect(await columns('George')).toEqual(await columns('Sam'))
+  const off = (name: string) => line(host, name).getByRole('button').evaluateAll((all) => (all as HTMLButtonElement[]).map((b) => b.disabled))
+  expect([await off('George'), await off('Sam')]).toEqual([[true, false, true], [false, false, false]])
 
   await button(host, 'Remove Sam from the call').click()
-  await expect(sam).toContainText('Remove Sam? They leave the call and their link stops working. What they recorded stays.')
+  await expect(sam).toContainText('Remove Sam? They leave the call and their link stops working.')
   await expect(button(host, 'Keep')).toBeFocused()
   await snap(host, 'host-remove')
   await button(host, 'Keep').click()
@@ -26,12 +32,14 @@ test('the host removes a guest and lets them back in with a new link', async () 
   await expect(sam).toContainText('Removed')
   await heading(guest, 'This link doesn’t work')
   await expect(button(host, 'Copy Sam’s link')).toHaveCount(0)
+  expect(await off('Sam')).toEqual([false, true, true])
   await snap(host, 'host-removed')
   await guest.goto(link)
   await heading(guest, 'This link doesn’t work')
 
   await button(host, 'Copy a new link').click()
-  await expect(sam.getByRole('button')).toHaveText('Copied')
+  await expect(sam.getByRole('button').first()).toHaveAccessibleName('Copied')
+  await expect(sam.getByRole('button').first()).toBeFocused()
   const renewed = await copied(host)
   expect(renewed).not.toBe(link)
   await expect(button(host, 'Remove Sam from the call')).toBeVisible()
@@ -49,27 +57,31 @@ test('the host removes a guest and lets them back in with a new link', async () 
     const key = Object.keys(localStorage).find((k) => k.startsWith('link:'))!
     localStorage.setItem(key, localStorage.getItem(key)!.replace(/.{32}$/, '0'.repeat(32)))
   })
-  await expect(button(host, 'Copy Sam’s link')).toBeVisible()
-  await button(host, 'Copy Sam’s link').click()
+  await button(host, 'Copy a new link for Sam').click()
   await expect(button(host, 'Copied')).toBeVisible()
   const fresh = await copied(host)
   expect(fresh).not.toContain('0'.repeat(32))
   expect((await fetch(fresh.replace('/guest/', '/guest/api/'))).status).toBe(200)
 })
 
-test('a guest who was removed by mistake comes back at once, while the old tab still sends, and nothing is lost', async () => {
+test('a guest who was put out comes back at once, while the old tab still sends, and nothing is lost', async () => {
   const { host, guestBrowser, guest, sessionId } = await startCall()
   await guest.route('**/chunks/**', (route) => route.abort())
   await record(host, guest)
   await host.waitForTimeout(9 * SECONDS)
   await button(host, 'Stop').click()
   await heading(guest, 'You’re in, not recording yet')
-  await button(host, 'Remove Sam from the call').click()
-  await host.getByRole('button', { name: 'Remove Sam', exact: true }).click()
+  // The page doesn't offer this for someone who was recorded, but the server still does it.
+  await host.evaluate(async (id) => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('hostToken')}` }
+    const person = Object.keys(localStorage).find((k) => k.startsWith('link:'))!
+    await fetch(`/host/api/sessions/${id}/invites/${person.slice(5)}`, { method: 'DELETE', headers })
+    localStorage.removeItem(person)
+  }, sessionId)
   await heading(guest, 'Keep this open')
 
   await button(host, 'Copy a new link').click()
-  await expect(button(host, 'Remove Sam from the call')).toBeVisible()
+  await expect(button(host, 'Copy Sam’s link')).toBeVisible()
   // The list can show the change a moment before the new link is saved.
   const savedLink = () => host.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('link:')) ?? ''))
   await expect.poll(savedLink).toBeTruthy()
@@ -137,13 +149,15 @@ test('a sign-in that has run out asks to sign in again, but never during a take'
   await host.waitForTimeout(3 * SECONDS)
   await heading(host, 'Recording')
   await button(host, 'Stop').click()
-  await button(host, 'Remove Sam from the call').click()
-  await host.getByRole('button', { name: 'Remove Sam', exact: true }).click()
+  await button(host, 'Add a guest').click()
+  await host.getByLabel('Name of the new guest').fill('Mike')
+  await button(host, 'Add and copy link').click()
   await heading(host, 'Sign in again')
   await snap(host, 'host-signed-out')
   await hostBrowser.unroute('**/host/api/**')
   await button(host, 'Sign in').click()
-  // Straight back in the call, and nobody was removed.
+  // Straight back in the call, and nobody was added.
+  await expect(host.locator('.people li')).toHaveCount(2)
   await expect(line(host, 'Sam')).toContainText('Ready')
 })
 
@@ -169,7 +183,7 @@ test('people in one room record without a guest', async () => {
   await expect(host.locator('.facts').last()).toContainText(/George\d+p, \d+ fps\d+ MB/)
   await snap(host, 'host-numbers')
   await host.getByRole('link', { name: 'All sessions' }).click()
-  await heading(host, 'Recording Sessions')
+  await heading(host, 'Sessions')
   await expect(row(host, sessionId)).toContainText(/\d+ secondsComplete/)
   await expect(row(host, sessionId)).not.toContainText('Created')
 })
@@ -184,6 +198,7 @@ test('a new session starts with the links, and the camera stays off until the ho
   await expect(button(host, 'Copied')).toBeVisible()
   expect(links).toContain(await host.evaluate(() => navigator.clipboard.readText()))
   await expect(button(host, 'Copy Kim’s link')).toBeVisible()
+  await expect(button(host, 'Set up camera and mic')).toBeInViewport({ ratio: 1 })
   await snap(host, 'host-links')
   expect(await cameras()).toBeUndefined()
 
@@ -196,7 +211,7 @@ test('a new session starts with the links, and the camera stays off until the ho
   await expect(host.locator('main')).toContainText('Automatic test, please don’t open')
   await expect(button(host, 'Join')).toBeEnabled()
   await snap(host, 'host-setup')
-  await button(host, 'Back to the links').click()
+  await button(host, 'Back to Invites').click()
   await expect(button(host, 'Copy Sam’s link')).toBeVisible()
   await expect.poll(cameras).toEqual(['ended', 'ended'])
 
@@ -231,7 +246,10 @@ test('on another computer the page says that a new link replaces the old one', a
 test('a long title without spaces stays inside a narrow window', async () => {
   const { host } = await newSession('Sam')
   await host.setViewportSize({ width: 390, height: 800 })
-  await host.locator('h1').evaluate((h1) => void (h1.textContent = 'x'.repeat(200)))
+  await button(host, 'Rename the session').click()
+  await host.getByLabel('New name for the session').fill('x'.repeat(200))
+  await button(host, 'Save').click()
+  await heading(host, 'x'.repeat(200))
   expect(await host.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 })
 
@@ -303,7 +321,7 @@ test('during a take the pictures take up nearly the whole window, and full scree
   await expect.poll(() => host.evaluate(() => document.fullscreenElement)).toBeNull()
 })
 
-test('people check their name before they join, and the host can rename anyone between takes', async () => {
+test('people check their name before they join, and the host can rename anyone until they are recorded', async () => {
   const { host, sessionId, links } = await newSession('Sam')
   await button(host, 'Set up camera and mic').click()
   const field = (page: Page) => page.getByLabel('Your name on the recording')
@@ -338,11 +356,6 @@ test('people check their name before they join, and the host can rename anyone b
   await field(guest).press('Enter')
   await heading(guest, 'You’re in, not recording yet')
   await expect(line(host, 'Samantha')).toContainText('Ready')
-  await expect(button(host, 'Copy Samantha’s link')).toBeVisible()
-
-  await record(host, guest)
-  await host.waitForTimeout(6 * SECONDS)
-  await button(host, 'Stop').click()
 
   await host.getByRole('button', { name: 'Rename George' }).click()
   const typed = host.getByLabel('New name for George')
@@ -359,12 +372,71 @@ test('people check their name before they join, and the host can rename anyone b
   await host.getByLabel('New name for Samantha').press('Escape')
   await expect(host.getByRole('button', { name: 'Rename Samantha' })).toBeFocused()
   await expect(line(host, 'Samantha')).toContainText('Ready')
+
+  await record(host, guest)
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  // The files carry their names now.
+  await expect(line(host, 'Samantha')).toBeVisible()
+  await expect(host.locator('.people button:enabled')).toHaveCount(1)
+  await expect(button(host, 'Can’t rename: Samantha is already in a take')).toBeDisabled()
   await endCall(host)
   await heading(guest, /All done/)
   await expect(guest.getByText('George S has your whole recording. Thank you, Samantha.')).toBeVisible()
   await heading(host, 'Everything is here')
   const [take] = await fetchTakes(sessionId)
-  expect(take!.manifest.participants.map((p) => p.name)).toEqual(['George', 'Samantha'])
+  expect(take!.manifest.participants.map((p) => p.name)).toEqual(['George S', 'Samantha'])
+})
+
+test('the host adds a guest in the middle of the call, and renames the session before and after it', async () => {
+  const { hostBrowser, host, guest, sessionId } = await startCall()
+  await hostBrowser.grantPermissions(['camera', 'microphone', 'clipboard-read', 'clipboard-write'], { origin: URL })
+  await expect(host).toHaveTitle('Green room')
+  const name = host.getByLabel('Name of the new guest')
+  await button(host, 'Add a guest').click()
+  await expect(name).toBeFocused()
+  await name.press('Escape')
+  await expect(button(host, 'Add a guest')).toBeFocused()
+  await button(host, 'Add a guest').click()
+  await name.fill('Mike')
+  await snap(host, 'green-room-adding')
+  await name.press('Enter')
+  await expect(line(host, 'Mike')).toContainText('Link copied. Send it to Mike')
+  await snap(host, 'green-room-added')
+  const { guest: mike } = await joinAsGuest('guest-mike', await copied(host))
+  await expect(line(host, 'Mike')).toContainText('Ready')
+  await expect(host.locator('.tile .who', { hasText: 'Mike' })).toBeVisible()
+  // The third is the last one.
+  await button(host, 'Add a guest').click()
+  await name.fill('Kim')
+  await button(host, 'Add and copy link').click()
+  await expect(line(host, 'Kim')).toBeVisible()
+  await expect(button(host, 'Add a guest')).toBeHidden()
+
+  const rename = async (title: string) => {
+    await button(host, 'Rename the session').click()
+    await host.getByLabel('New name for the session').fill(title)
+    await host.getByLabel('New name for the session').press('Enter')
+    await expect(host.locator('.title')).toContainText(title)
+  }
+  await rename('Three friends')
+  await record(host, guest, mike)
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  // Only Kim wasn't recorded.
+  await expect(line(host, 'Sam')).toBeVisible()
+  await expect(host.getByRole('button', { name: /^(Rename|Remove) (Kim|Sam|Mike|George)/ })).toHaveCount(2)
+  await snap(host, 'green-room-later')
+  await endCall(host)
+  await heading(host, 'Everything is here')
+  await expect(host).toHaveTitle('Wrap-up: all here')
+  await rename('Episode 12')
+  await snap(host, 'wrap-up')
+  await host.getByRole('link', { name: 'All sessions' }).click()
+  await expect(row(host, sessionId)).toContainText('Episode 12')
+  const [take] = await fetchTakes(sessionId)
+  expect(take!.manifest).toMatchObject({ status: 'complete' })
+  expect(take!.manifest.participants.map((p) => p.name)).toEqual(['George', 'Sam', 'Mike'])
 })
 
 test('the host sees both sides of a two-channel microphone, and when they are the same', async () => {
@@ -486,4 +558,50 @@ test('a camera that slows down is told to the guest and the host, and a reload f
   await heading(guest, /All done/)
   // The reload may have cost the piece that was being recorded, but nothing else.
   await expect(host.getByText('The take is ready.')).toBeVisible({ timeout: 60 * SECONDS })
+})
+
+test('a session without takes can be deleted from the list, and one with a take can’t', async () => {
+  const { host, hostBrowser, sessionId } = await newSession()
+  await button(host, 'Join').click()
+  await expect(button(host, 'Record')).toBeEnabled()
+  const list = await openPage(hostBrowser, `${URL}/host`)
+  const mine = row(list, sessionId)
+  const remove = mine.getByRole('button', { name: 'Delete Automatic test' })
+  const before = (await remove.boundingBox())!
+  await remove.click()
+  await expect(mine.getByRole('button', { name: 'Keep' })).toBeFocused()
+  // Pressing twice by accident deletes nothing.
+  const keep = (await mine.getByRole('button', { name: 'Keep' }).boundingBox())!
+  expect([keep.y, keep.x + keep.width]).toEqual([before.y, before.x + before.width])
+  await snap(list, 'sessions-delete')
+  await mine.getByRole('button', { name: 'Keep' }).click()
+  await expect(remove).toBeFocused()
+  // The list is from before the take.
+  await record(host)
+  await remove.click()
+  await mine.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(mine).toContainText('It has a take now, so it stays.')
+  await host.waitForTimeout(5 * SECONDS)
+  await button(host, 'Stop').click()
+  await endCall(host)
+  await heading(host, 'Everything is here')
+  await list.reload()
+  await expect(mine.getByRole('button', { name: 'Can’t delete: this session has takes' })).toBeDisabled()
+
+  await button(list, 'New session').click()
+  await list.getByLabel('What is it about?').fill('A mistake')
+  await button(list, 'Create session').click()
+  await list.waitForURL(/\/host\/.+/)
+  const mistake = list.url().split('/').pop()!
+  await list.goto(`${URL}/host`)
+  await snap(list, 'sessions')
+  await row(list, mistake).getByRole('button', { name: 'Delete A mistake' }).click()
+  await row(list, mistake).getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(row(list, mistake)).toHaveCount(0)
+  await expect(mine).toBeVisible()
+  await list.reload()
+  await expect(mine).toBeVisible()
+  await expect(row(list, mistake)).toHaveCount(0)
+  await list.goto(`${URL}/host/${mistake}`)
+  await heading(list, 'This session was deleted')
 })

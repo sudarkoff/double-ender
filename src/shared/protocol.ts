@@ -95,6 +95,8 @@ export interface Person {
   checked: boolean
   /** A camera or microphone of theirs is missing from that take, or stopped before it was over. */
   cutOff: boolean
+  /** They are or were in a take, so the files carry their name. */
+  recorded: boolean
   /** The first letters of the hash of the guest's link. Null when they were removed. Only the host is told. */
   link: string | null
 }

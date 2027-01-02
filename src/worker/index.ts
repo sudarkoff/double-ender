@@ -97,8 +97,11 @@ async function hostRoute(request: Request, env: Env, path: string[]): Promise<Re
   const parts = [action, person && ':id'].filter(Boolean).join('/')
   switch (`${request.method} ${parts}`.trim()) {
     case 'DELETE':
-      accept(await session.remove())
+      accept(await session.remove(new URL(request.url).searchParams.get('only') === 'empty'))
       await env.LIBRARY.getByName('all').remove(sessionId)
+      return Response.json({})
+    case 'PUT':
+      accept(await session.retitle(readText((await readJson(request)).title, 200, 'title')))
       return Response.json({})
     case 'POST join': {
       const { participantId, secret } = accept(await session.joinHost())

@@ -260,6 +260,15 @@ export class Session extends DurableObject<Env> {
     return OK
   }
 
+  /** Changes what the session is called, also after it ended. Files and links stay the same. */
+  async retitle(title: string): Promise<Answer> {
+    const session = this.#session()
+    if (!session.ok) return session
+    this.#sql.exec('UPDATE session SET title = ?', title)
+    this.#broadcast()
+    return OK
+  }
+
   async renameSelf(caller: Caller, name: string): Promise<Answer> {
     const who = await this.#authorize(caller)
     if (!who.ok) return who
@@ -437,9 +446,10 @@ export class Session extends DurableObject<Env> {
   }
 
   /** Deletes the session's files for good. It can be called again if it failed. */
-  async remove(): Promise<Answer> {
+  async remove(onlyEmpty = false): Promise<Answer> {
     const session = this.#session()
     if (!session.ok && session.status !== 410) return session
+    if (onlyEmpty && this.#sql.exec('SELECT 1 FROM takes LIMIT 1').toArray().length > 0) return refuse(409)
     this.#sql.exec('UPDATE session SET deleted = 1')
     for (const socket of this.#sockets()) this.#dismiss(socket, CLOSED.deleted)
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.
@@ -787,6 +797,7 @@ export class Session extends DurableObject<Env> {
           storedToMs: Math.min(...arrived) || null,
           checked: !wasIn || checked.has(p.id),
           cutOff: wasIn && (!keptGoing(parts) || (hasLooked && !(['cam', 'mic'] as const).every((kind) => parts.some((t) => t.kind === kind)))),
+          recorded: takes.some((t) => inTake.has(`${t.id}/${p.id}`)),
           link: p.link,
         }
       })
