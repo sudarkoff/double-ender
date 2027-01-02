@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, record, SECONDS, test } from './helpers.ts'
+import { endCall, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, record, SECONDS, test } from './helpers.ts'
 
 test.skip(process.platform !== 'darwin', 'The small disk is a Mac disk image')
 
@@ -32,7 +32,7 @@ test('a disk that fills up during a take loses nothing', async ({}, info) => {
     }
     await button(host, 'Stop').click()
     await heading(guest, 'You’re in, not recording yet')
-    await button(host, 'End the call').click()
+    await endCall(host)
     // With no space at all Chrome can't even read. Once there is some, the rest goes on without a reload.
     truncateSync(join(disk, 'filler'), 0)
     await heading(guest, /All done/)

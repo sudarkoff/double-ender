@@ -16,8 +16,39 @@ export type ToServer =
   | { type: 'ready'; ready: boolean; headphones: boolean }
   | { type: 'seq'; trackId: string; seq: number }
   | { type: 'trouble'; trouble: Trouble | null }
+  /** Everything found so far in one track. It takes the place of what was sent for it before. */
+  | { type: 'found'; takeId: string; trackId: string; found: Found[] }
+  /** This computer has looked at all it recorded in this take. */
+  | { type: 'checked'; takeId: string }
   /** Only the host may send these. */
+  | { type: 'fine'; moment: string }
   | { type: Command }
+
+export const FOUND_KINDS = ['unreadable', 'silent', 'distorted', 'quiet'] as const
+/** Of one kind in one track. */
+export const MAX_FOUND = 5
+
+/** Something wrong with the sound that was saved. */
+export interface Found {
+  kind: (typeof FOUND_KINDS)[number]
+  /** Server time. */
+  startMs: number
+  endMs: number
+  /** How much of that time is bad. */
+  seconds: number
+  /** It was still going on in the last piece. */
+  isOpen: boolean
+  /** Worth interrupting the host. */
+  isSerious: boolean
+}
+
+export interface Moment extends Found {
+  id: string
+  takeId: string
+  participantId: string
+  /** The host has said that it doesn't matter. */
+  isFine: boolean
+}
 
 export type ToBrowser =
   | { type: 'pong'; sentAt: number; serverMs: number }
@@ -56,6 +87,10 @@ export interface Person {
   done: boolean
   /** Server time up to which their part of the running take has arrived. */
   storedToMs: number | null
+  /** Their computer has looked at all it recorded in the last take that was stopped, or they weren't in it. */
+  checked: boolean
+  /** A camera or microphone of theirs is missing from that take, or stopped before it was over. */
+  cutOff: boolean
   /** The first letters of the hash of the guest's link. Null when they were removed. Only the host is told. */
   link: string | null
 }
@@ -74,6 +109,8 @@ export interface SessionState {
   people: Person[]
   /** Only the host is told. For guests it is always 'off'. */
   backup: Backup
+  /** What was found in every take. Only the host is told. */
+  moments: Moment[]
 }
 
 export interface Summary {
@@ -90,6 +127,16 @@ export interface Picture {
   width: number
   height: number
   frameRate: number
+}
+
+/** One microphone track and its pieces around some moment. */
+export interface ClipTrack {
+  trackId: string
+  participantId: string
+  startedAtMs: number
+  seqs: number[]
+  /** Everything of theirs up to the end of the moment has arrived. */
+  isComplete: boolean
 }
 
 /** What one person's recordings came to, over all takes. */

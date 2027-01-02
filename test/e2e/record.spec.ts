@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { URL, SECONDS, openBrowser, openPage, button, heading, snap, agree, startCall, record, end, fetchTakes, probe, convert, beepTime, type TestWindow, test } from './helpers.ts'
+import { endCall, URL, SECONDS, openBrowser, openPage, button, heading, snap, agree, startCall, record, end, fetchTakes, probe, convert, beepTime, type TestWindow, test } from './helpers.ts'
 
 test('two people, two takes, from a new session to all done', async () => {
   const { host, guest, sessionId } = await startCall()
@@ -134,7 +134,7 @@ test('a slow upload keeps the guest on the yellow page until all of it is in', a
   await host.waitForTimeout(9 * SECONDS)
   await button(host, 'Stop').click()
   await heading(guest, 'You’re in, not recording yet')
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(guest, 'Keep this open')
   await heading(host, 'Waiting for Sam')
   await expect(guest.getByText(/^0% sent$/)).toBeVisible()
@@ -188,7 +188,7 @@ test('a camera that dies is back in the next take', async () => {
   await host.waitForTimeout(5 * SECONDS)
   await button(host, 'Stop').click()
   await heading(guest, 'You’re in, not recording yet')
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(guest, /All done/)
   const [first, second] = await fetchTakes(sessionId, 2)
   expect([first!.manifest.status, second!.manifest.status]).toEqual(['partial', 'complete'])

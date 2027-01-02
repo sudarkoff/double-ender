@@ -1,5 +1,6 @@
 import type RealtimeKitClient from '@cloudflare/realtimekit'
 import type { Score } from './health.ts'
+import { senderOf, watchConnections } from './senders.ts'
 
 type Sdk = Pick<typeof RealtimeKitClient, 'init'>
 type Meeting = Awaited<ReturnType<Sdk['init']>>
@@ -16,6 +17,7 @@ export interface LiveCallOptions {
   /** Asks our server for a token. Null when it has no call to join. */
   token(): Promise<string | null>
   load?: () => Promise<Sdk>
+  senderOf?: typeof senderOf
   onChange(): void
   /** How well what this computer sends gets through. */
   onScore(score: Score): void
@@ -25,7 +27,12 @@ const JOIN_TIMEOUT_MS = 30_000
 const MAX_WAIT_S = 30
 
 /** Loaded only when it is needed, so that a failure can't stop the page. */
-const loadSdk = async (): Promise<Sdk> => (await import('@cloudflare/realtimekit')).default
+let isWatching = false
+const loadSdk = async (): Promise<Sdk> => {
+  if (!isWatching) watchConnections()
+  isWatching = true
+  return (await import('@cloudflare/realtimekit')).default
+}
 
 /**
  * The live call. It works from clones of the camera and microphone, and keeps trying by itself.
@@ -40,6 +47,11 @@ export class LiveCall {
   /** The devices whose clones are in the call. */
   #sent: MediaStream | undefined
   #clones: MediaStreamTrack[] = []
+  /** What the others hear in place of the microphone, and what they hear now. */
+  #sound: MediaStreamTrack | null = null
+  #sentSound: MediaStreamTrack | null = null
+  /** What sends the microphone. Known once another sound took its place. */
+  #sender: RTCRtpSender | undefined
   #busy = false
   #failures = 0
   #timer: ReturnType<typeof setTimeout> | undefined
@@ -66,6 +78,12 @@ export class LiveCall {
     void this.#work()
   }
 
+  /** Sends this sound in place of the microphone, or the microphone again. The recording never hears of it. */
+  async useSound(sound: MediaStreamTrack | null): Promise<void> {
+    this.#sound = sound
+    await this.#work()
+  }
+
   /** Brings the call in line with what is wanted, one step after another. */
   async #work(): Promise<void> {
     if (this.#busy || this.#timer) return
@@ -82,6 +100,7 @@ export class LiveCall {
           this.#set('connecting')
           await this.#join()
         } else if (this.#sent !== media) await this.#send(this.#meeting, media)
+        else if (this.#sentSound !== this.#sound) await this.#changeSound()
         else break
       }
     } catch (error) {
@@ -191,6 +210,8 @@ export class LiveCall {
     const [audio, video] = [media.getAudioTracks()[0]?.clone(), media.getVideoTracks()[0]?.clone()]
     this.#clones = [audio, video].filter((t) => t !== undefined)
     this.#sent = media
+    this.#sentSound = null
+    this.#sender = undefined
     // The SDK would open any other microphone when this one ends, and the others would hear what isn't recorded.
     audio?.addEventListener('ended', (event) => event.stopImmediatePropagation())
     if (audio) await self.enableAudio(audio)
@@ -201,6 +222,21 @@ export class LiveCall {
     if (meeting !== this.#meeting) return
     this.#failures = 0
     this.#set('on')
+  }
+
+  /**
+   * Changes the sound inside the running stream. With a new stream, which is all that the SDK offers, the others
+   * sometimes heard nothing any more.
+   */
+  async #changeSound(): Promise<void> {
+    const sound = this.#sound
+    const microphone = this.#clones.find((t) => t.kind === 'audio')
+    if (microphone) {
+      this.#sender ??= (this.#o.senderOf ?? senderOf)(microphone)
+      if (!this.#sender) throw new Error('Nothing sends the microphone to the call')
+      await this.#sender.replaceTrack(sound ?? microphone)
+    }
+    this.#sentSound = sound
   }
 
   #drop(): void {

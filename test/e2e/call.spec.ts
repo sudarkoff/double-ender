@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { type BrowserContext, expect, type Page } from '@playwright/test'
@@ -214,4 +214,53 @@ test('each take has a backup of the call in the bucket, also when they follow ea
     expect(seconds).toBeGreaterThan(8)
   }
   for (const key of bucket.list(`call/${sessionId}/`)) bucket.remove(key)
+})
+
+test('the guest hears a moment that the host plays for everyone, and the next take doesn’t', async () => {
+  const { host, guest, sessionId } = await startCall(watchSound)
+  await expectCall(guest, 'George')
+  /** The loudest that the guest hears within a second and a half. */
+  const loudest = () => guest.evaluate(async () => {
+    const audio = new AudioContext()
+    const analyser = new AnalyserNode(audio, { fftSize: 8192 })
+    for (const player of (window as unknown as { players: Set<HTMLMediaElement> }).players)
+      if (player.srcObject && !player.paused) audio.createMediaStreamSource(player.srcObject as MediaStream).connect(analyser)
+    const samples = new Float32Array(analyser.fftSize)
+    let most = 0
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 100))
+      analyser.getFloatTimeDomainData(samples)
+      most = samples.reduce((m, s) => Math.max(m, Math.abs(s)), most)
+    }
+    await audio.close()
+    return most
+  })
+  await record(host, guest)
+  await host.waitForTimeout(2 * SECONDS)
+  await host.evaluate(() => (window as unknown as TestWindow).distort(6))
+  await host.waitForTimeout(12 * SECONDS)
+  await button(host, 'Stop').click()
+  await expect(host.locator('.band')).toContainText('Your recorded sound is distorted')
+  await expect(host.locator('.band')).not.toContainText('Checking')
+  expect(await loudest()).toBeLessThan(0.3)
+  const play = host.locator('.band').getByRole('button', { name: 'Play for everyone' })
+  await expect(async () => {
+    if (await play.isVisible()) await play.click()
+    else await host.locator('.band').getByRole('button', { name: /Try again/ }).click({ timeout: 500 })
+    await expect(host.locator('.band').getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 30_000 })
+  await expect.poll(loudest, { timeout: 15_000 }).toBeGreaterThan(0.5)
+  // Record cuts it off. The microphone comes back, and nobody records the clip.
+  await record(host, guest)
+  await expect.poll(loudest, { timeout: 15_000 }).toBeLessThan(0.3)
+  await expectCall(guest, 'George')
+  await host.waitForTimeout(6 * SECONDS)
+  await button(host, 'Stop').click()
+  await heading(guest, 'You’re in, not recording yet')
+  await end(host, guest)
+  const [, second] = await fetchTakes(sessionId, 2)
+  for (const person of ['George', 'Sam']) {
+    const { stderr } = spawnSync('ffmpeg', ['-hide_banner', '-i', second!.tracks(person, 'mic')[0]!.file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' })
+    expect(Number(/max_volume: (\S+) dB/.exec(stderr)![1])).toBeLessThan(-15)
+  }
 })

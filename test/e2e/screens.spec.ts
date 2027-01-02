@@ -1,5 +1,5 @@
 import { type BrowserContext, expect, type Page } from '@playwright/test'
-import { agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, probe, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
+import { endCall, agree, button, fetchTakes, heading, joinAsGuest, joinAsHost, newSession, openBrowser, openPage, probe, record, SECONDS, snap, startCall, test, type TestWindow, TOKEN, URL } from './helpers.ts'
 
 const line = (host: Page, name: string) => host.locator('.people li').filter({ hasText: name })
 const row = (host: Page, sessionId: string) => host.locator('.sessions li').filter({ has: host.locator(`a[href="/host/${sessionId}"]`) })
@@ -85,7 +85,7 @@ test('a guest who was removed by mistake comes back at once, while the old tab s
   await heading(guest, 'This link doesn’t work')
   await host.waitForTimeout(6 * SECONDS)
   await button(host, 'Stop').click()
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(again, /All done/)
   await heading(host, 'Everything is here')
   const takes = await fetchTakes(sessionId, 2)
@@ -99,7 +99,7 @@ test('an upload that keeps failing for 5 minutes offers the files, and still goe
   await guest.route('**/chunks/**', (route) => route.abort())
   await host.waitForTimeout(9 * SECONDS)
   await button(host, 'Stop').click()
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(guest, 'Keep this open')
   await expect(guest.getByText('Your computer is still sending it to George')).toBeVisible()
   await expect(button(guest, 'Save the video')).toBeVisible({ timeout: 330 * SECONDS })
@@ -157,7 +157,7 @@ test('people in one room record without a guest', async () => {
   await snap(host, 'host-alone')
   await host.waitForTimeout(6 * SECONDS)
   await button(host, 'Stop').click()
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(host, 'Everything is here')
   const [take] = await fetchTakes(sessionId)
   expect(take!.manifest).toMatchObject({ status: 'complete', participants: [{ role: 'host' }] })
@@ -359,7 +359,7 @@ test('people check their name before they join, and the host can rename anyone b
   await host.getByLabel('New name for Samantha').press('Escape')
   await expect(host.getByRole('button', { name: 'Rename Samantha' })).toBeFocused()
   await expect(line(host, 'Samantha')).toContainText('Ready')
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(guest, /All done/)
   await expect(guest.getByText('George S has your whole recording. Thank you, Samantha.')).toBeVisible()
   await heading(host, 'Everything is here')
@@ -472,7 +472,7 @@ test('a camera that slows down is told to the guest and the host, and a reload f
   await expect(problem).toBeHidden()
   await guest.evaluate(() => Object.assign(window, { framesPerSecond: 2 }))
   await expect(warning).toBeVisible({ timeout: 30 * SECONDS })
-  await expect(problem).toHaveText('Sam’s camera has slowed down. Ask them to reload the page')
+  await expect(problem.getByRole('status')).toHaveText('Sam’s camera has slowed down. Ask them to reload the page')
   await expect(host.getByText('George is being saved')).toBeVisible()
   await snap(guest, 'guest-slow')
   await snap(host, 'host-slow')
@@ -482,7 +482,7 @@ test('a camera that slows down is told to the guest and the host, and a reload f
   await expect(problem).toBeHidden()
   await expect(warning).toBeHidden()
   await button(host, 'Stop').click()
-  await button(host, 'End the call').click()
+  await endCall(host)
   await heading(guest, /All done/)
   // The reload may have cost the piece that was being recorded, but nothing else.
   await expect(host.getByText('The take is ready.')).toBeVisible({ timeout: 60 * SECONDS })

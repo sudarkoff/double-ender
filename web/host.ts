@@ -1,14 +1,17 @@
 import '@fontsource-variable/schibsted-grotesk'
 import './style.css'
-import { MAX_GUESTS, type Person, type PersonStats, type SessionState, type Summary } from '../src/shared/protocol.ts'
+import { type ClipTrack, MAX_GUESTS, type Moment, type Person, type PersonStats, type SessionState, type Summary } from '../src/shared/protocol.ts'
 import { isSupported } from './lib/browser.ts'
+import { bandFor, canPlay, momentText } from './lib/band.ts'
 import { Call } from './lib/call.ts'
+import { type ClipSource, loadClip, NotHereYet, playClip } from './lib/clip.ts'
 import { describePerson, describeSession, joinNames, lengthText, minutesText, mustSignIn, opensOnLinks, pictureText, sessionDate, sizeText, takeLength, takeStatus, timeText, totalLength, TROUBLES } from './lib/describe.ts'
 import { findMembership, type Membership, saveMembership } from './lib/membership.ts'
-import { TimeLeft } from './lib/progress.ts'
+import { clockText, TimeLeft } from './lib/progress.ts'
 import { callNotice, keyed, notRecording, otherTile, peopleKey, playOthers, saveCopies, selfTile, setupScreen, takeScreen, unsupported } from './lib/screens.ts'
 import { watchSpeaker } from './lib/speaker.ts'
 import { action, h, message, progressBar, type Screen, setText, Stage } from './lib/ui.ts'
+import { Warnings, warningText } from './lib/warnings.ts'
 
 interface Invite {
   participantId: string
@@ -24,6 +27,15 @@ class HttpError extends Error {
   }
 }
 
+/** A clip for everyone starts this long before the moment. */
+const LEAD_MS = 10_000
+/** Nobody needs to hear more of it. */
+const CLIP_MS = 20_000
+/** The check after Stop is only mentioned if it takes longer. */
+const BUSY_MS = 2000
+/** Nobody waits any longer for it. */
+const LATE_MS = 60_000
+
 const stage = new Stage()
 /** Cloudflare Access no longer knows this browser. */
 let isSignedOut = false
@@ -32,7 +44,7 @@ let onSignedOut = () => signInAgain()
 const signInAgain = () => stage.show('signed-out', () =>
   message('calm', 'Sign in again', 'Your sign-in has run out.', h('div', {}, action('Sign in', 'main', () => location.reload(), console.error))))
 
-async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
   const response = await fetch(`/host/api/sessions${path}`, {
     method,
     // Access answers with a redirect to its sign-in page, which only a page load can follow.
@@ -46,8 +58,10 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
     throw new Error('Signed out')
   }
   if (!response.ok) throw new HttpError(response.status, await response.text())
-  return response.json() as Promise<T>
+  return response
 }
+
+const api = async <T>(path: string, method?: string, body?: unknown) => (await request(path, method, body)).json() as Promise<T>
 
 // The server keeps only a hash of each link, so this browser remembers them.
 const linkKey = (participantId: string) => `link:${participantId}`
@@ -149,6 +163,7 @@ async function openSession(sessionId: string): Promise<void> {
   const call = await Call.open(() => render())
   onSignedOut = () => render()
   const remaining = new TimeLeft()
+  const warnings = new Warnings()
   const me = () => call.me
   const guests = () => call.state?.people.filter((p) => p.role === 'guest') ?? []
 
@@ -367,12 +382,115 @@ async function openSession(sessionId: string): Promise<void> {
     })
   }
 
+  /** How long each person's upload still takes. */
+  const uploads = new Map<string, TimeLeft>()
+  const minutesLeft = (p: Person) => {
+    const left = uploads.get(p.id) ?? new TimeLeft()
+    uploads.set(p.id, left)
+    left.add(call.clock.local(), p.chunks - p.stored)
+    return left.minutes()
+  }
+
+  const sound: ClipSource = {
+    tracks: async (from, to) => (await api<{ tracks: ClipTrack[] }>(`/${sessionId}/clip?from=${Math.round(from)}&to=${Math.round(to)}`)).tracks,
+    piece: async (trackId, seq) => (await request(`/${sessionId}/pieces/${trackId}?seq=${seq}`)).arrayBuffer(),
+  }
+
+  /** Says after a take whether anyone can leave, and plays what needs the host's ears. */
+  function band() {
+    const element = h('section', { className: 'band', role: 'status' })
+    const show = keyed(element)
+    /** The clip that plays, is loading, or couldn't be had. */
+    let clip: { id: string; everyone: boolean; is: 'loading' | 'playing' | 'late' | 'failed' } | undefined
+    let stopClip = () => {}
+    let busySinceMs: number | undefined
+    /** Counts up, so that a clip that loads too late is told from the one that is wanted. */
+    let turn = 0
+    const say = (is?: typeof clip) => {
+      clip = is
+      render()
+    }
+    const stop = () => {
+      turn++
+      stopClip()
+      stopClip = () => {}
+      clip = undefined
+    }
+    async function play(m: Moment, everyone: boolean): Promise<void> {
+      stop()
+      const mine = turn
+      say({ id: m.id, everyone, is: 'loading' })
+      try {
+        // For everyone it starts with the question, so that they know where they are.
+        const from = Math.max(m.startMs - (everyone ? LEAD_MS : 1000), call.state?.takes.at(-1)?.startedAtMs ?? 0)
+        const to = Math.min(m.endMs, m.startMs + CLIP_MS) + 1000
+        const buffer = await loadClip(sound, from, to, everyone ? undefined : m.participantId)
+        if (mine !== turn) return
+        const microphone = call.media?.getAudioTracks()[0]
+        stopClip = playClip(buffer, () => mine === turn && say(), everyone && microphone ? { call: call.live, microphone } : undefined)
+        say({ id: m.id, everyone, is: 'playing' })
+      } catch (error) {
+        console.error(error)
+        if (mine === turn) say({ id: m.id, everyone, is: error instanceof NotHereYet ? 'late' : 'failed' })
+      }
+    }
+    function player(m: Moment, everyone: boolean): HTMLElement {
+      const is = clip?.id === m.id && clip.everyone === everyone ? clip.is : undefined
+      const text = is === 'playing' ? 'Stop' : is === 'loading' ? 'Loading' : is === 'late' ? 'Not uploaded yet. Try again' : is === 'failed' ? 'Couldn’t play. Try again' : everyone ? 'Play for everyone' : 'Play'
+      const button = h('button', { type: 'button', className: 'quiet' }, text)
+      button.onclick = () => {
+        if (is !== 'playing') return void play(m, everyone)
+        stop()
+        render()
+      }
+      return button
+    }
+    return {
+      element,
+      stop,
+      /** Returns whether the button that ends the call is in the band. */
+      update(): boolean {
+        const state = call.state!
+        let now = bandFor(state, minutesLeft)
+        busySinceMs = now?.tone === 'busy' ? (busySinceMs ?? performance.now()) : undefined
+        // Their page may be an old one that never says so.
+        if (busySinceMs !== undefined && performance.now() - busySinceMs > LATE_MS) now = bandFor(state, minutesLeft, true)
+        // It is mostly over before anyone could read it.
+        element.hidden = !now || (busySinceMs !== undefined && performance.now() - busySinceMs < BUSY_MS)
+        if (!now || element.hidden) return false
+        element.dataset.tone = now.tone
+        const isEnd = now.tone === 'good' || now.tone === 'wait'
+        const startedAtMs = state.takes.at(-1)!.startedAtMs
+        const canShare = call.live.others.size > 0
+        show(JSON.stringify([now, clip, canShare]), () => [
+          h('div', { className: 'row between' }, h('div', {}, h('h2', {}, now.title), h('p', {}, now.text)),
+            isEnd && action('End the call', 'main', () => call.command('end'), console.error)),
+          ...(now.moments.length > 0 ? [h('ul', {}, ...now.moments.map((m) => h('li', {},
+            h('span', { className: 'at' }, clockText(m.startMs - startedAtMs)),
+            h('span', { className: 'what' }, momentText(m, state.people.find((p) => p.id === m.participantId)!)),
+            canPlay(m) && player(m, false),
+            canPlay(m) && canShare && player(m, true),
+            action('It’s fine', 'quiet', () => {
+              if (clip?.id === m.id) stop()
+              call.accept(m.id)
+            }, console.error))))] : []),
+        ])
+        return isEnd
+      },
+    }
+  }
+
   function ready(): Screen {
     const tiles = h('div', { className: 'tiles' })
     const showTiles = keyed(tiles)
     const [copy, people, notice] = [links(), peopleList(true), offline()]
     const record = h('button', { type: 'button', className: 'main record huge' }, 'Record')
-    record.onclick = () => call.command('start')
+    const result = band()
+    record.onclick = () => {
+      // Nobody may hear it in the recording.
+      result.stop()
+      call.command('start')
+    }
     const stop = action('Stop', 'main huge', () => call.command('stop'), console.error)
     const problem = notRecording(call)
     const end = action('End the call', 'quiet', () => call.command('end'), console.error)
@@ -381,18 +499,20 @@ async function openSession(sessionId: string): Promise<void> {
       title: 'Ready to record',
       element: h('main', {},
         h('div', { className: 'row between' }, h('div', { className: 'name' }, call.state?.title ?? ''), h('div', { className: 'row' }, copy.element, end)),
-        notice, problem.element, tiles, h('div', { className: 'row' }, people.element, record, stop)),
+        notice, problem.element, tiles, result.element, h('div', { className: 'row' }, people.element, record, stop)),
       update() {
         copy.update()
         people.update()
         showTiles(`${me()?.name} ${peopleKey(guests(), call.live)}`, () => [selfTile(me()?.name ?? 'You', call), ...guests().filter((g) => g.connected).map((g) => otherTile(g, call.live))])
         problem.update()
+        end.hidden = result.update()
         // A take can run without this computer, for example when its microphone failed.
         stop.hidden = !call.state?.take
         record.hidden = !stop.hidden
         record.disabled = !call.online || !me()?.ready
         setText(notice, callNotice(call, 'You’re offline. We’re reconnecting.'))
       },
+      close: result.stop,
     }
   }
 
@@ -466,10 +586,20 @@ async function openSession(sessionId: string): Promise<void> {
         enlarge()
         const { line, problems } = call.state ? takeStatus(call.state, call.clock.now()) : { line: '', problems: [] }
         // While offline, what the server last said about people is old.
-        screen.update(call, call.online ? line : '', [
+        const notices = [
           callNotice(call, 'You’re offline. Everyone is still being recorded, and we’re reconnecting. If you press Stop, it reaches them when you’re back.'),
           ...(call.online ? problems : [call.trouble ? TROUBLES[call.trouble] : '']),
-        ])
+        ].filter(Boolean)
+        // One thing at a time. What stops the recording comes before how it sounds.
+        const moments = call.online ? (call.state?.moments ?? []).filter((m) => m.takeId === call.state?.take?.id) : []
+        const warning = notices.length === 0 ? warnings.pick(moments, call.clock.local()) : undefined
+        const person = call.state?.people.find((p) => p.id === warning?.participantId)
+        const waiting = moments.filter((m) => m !== warning).length
+        const later = waiting > 0 && `${waiting} ${waiting === 1 ? 'moment' : 'moments'} to check after Stop`
+        screen.update(call, call.online ? [line, later].filter(Boolean).join('. ') : '', warning && person ? [warningText(warning, person)] : notices, warning && (() => {
+          warnings.close()
+          render()
+        }))
       },
       close() {
         follow(false)

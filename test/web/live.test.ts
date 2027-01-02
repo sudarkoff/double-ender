@@ -66,11 +66,14 @@ let token: () => Promise<string | null>
 let scores: object[]
 let load: () => Promise<void>
 let live: LiveCall
+/** For each change, the microphone that was sent at first, and what is sent now. */
+let replaced: [Track, Track][]
 beforeEach(() => {
   vi.useFakeTimers()
   inits = []
   meetings = []
   scores = []
+  replaced = []
   token = async () => 'token'
   load = async () => {}
   makeMeeting = async () => new Meeting()
@@ -84,6 +87,7 @@ beforeEach(() => {
         return meeting as never
       },
     })),
+    senderOf: (track) => ({ replaceTrack: async (to: unknown) => void replaced.push([track, to] as unknown as [Track, Track]) }) as unknown as RTCRtpSender,
     onChange: () => {},
     onScore: (score) => scores.push(score),
   })
@@ -301,4 +305,32 @@ test('passes on how well our own picture and sound get through', async () => {
   await settle()
   meetings[0]!.self.emit('mediaScoreUpdate', { kind: 'video', isScreenshare: false, score: 4, scoreStats: { packetsLostPercentage: 7 } })
   expect(scores).toEqual([{ kind: 'video', score: 4, lossPercent: 7 }])
+})
+
+test('another sound takes the place of the microphone for a while, inside the same stream', async () => {
+  const devices = new Devices()
+  use(devices)
+  await settle()
+  const before = { ...meetings[0]!.sent }
+  const clip = new Track('audio')
+  await live.useSound(clip as unknown as MediaStreamTrack)
+  expect(replaced).toEqual([[before.audio, clip]])
+  await live.useSound(null)
+  expect(replaced).toEqual([[before.audio, clip], [before.audio, before.audio]])
+  expect(meetings[0]!.sent).toEqual(before)
+  expect([before.audio!.stopped, devices.audio.stopped]).toEqual([false, false])
+  expect(meetings).toHaveLength(1)
+})
+
+test('a sound that should end while the call is away doesn’t come back with it', async () => {
+  const devices = new Devices()
+  use(devices)
+  await settle()
+  await live.useSound(new Track('audio') as unknown as MediaStreamTrack)
+  meetings[0]!.meta.emit('socketConnectionUpdate', { state: 'failed' })
+  await live.useSound(null)
+  await settle(10_000)
+  expect(meetings).toHaveLength(2)
+  expect(meetings[1]!.sent.audio).toBe(devices.audio.copies.at(-1))
+  expect(replaced).toHaveLength(1)
 })

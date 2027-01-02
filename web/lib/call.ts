@@ -1,11 +1,13 @@
 import { type Alert, Recorder, recover, saveCopy, ServerClock, Store, type TrackRecord } from '../../src/recorder/index.ts'
 import type { Command, SessionState, Trouble } from '../../src/shared/protocol.ts'
 import { openFile, removeFiles } from './browser.ts'
+import { LiveLevels } from './ears.ts'
 import { Follower } from './follower.ts'
 import { CallHealth } from './health.ts'
 import { LiveCall } from './live.ts'
 import { constraints, type Devices } from './media.ts'
 import { forgetMembership, forgetMemberships, type Membership, saveMembership, secretOf } from './membership.ts'
+import { Producer } from './producer.ts'
 import { Standstill, TimeLeft } from './progress.ts'
 import { type ClosedReason, SessionSocket } from './socket.ts'
 import { httpTransport } from './transport.ts'
@@ -54,6 +56,12 @@ export class Call {
   readonly #store: Store
   readonly #recorder: Recorder
   readonly #follower: Follower
+  readonly #levels = new LiveLevels()
+  readonly #producer: Producer
+  /** Takes this computer recorded in and is still looking at. */
+  readonly #checking = new Map<string, Promise<void>>()
+  /** Takes that it couldn't look at in full. The host is never told that they are fine. */
+  readonly #unchecked = new Set<string>()
   readonly #onChange: () => void
   #socket: SessionSocket | undefined
   #most = 0
@@ -68,8 +76,18 @@ export class Call {
   private constructor(store: Store, onChange: () => void) {
     this.#store = store
     this.#onChange = () => {
-      if (this.#opened) onChange()
+      try {
+        if (this.#opened) onChange()
+      } catch (error) {
+        // Recording must go on, whatever is wrong with the page.
+        console.error(error)
+      }
     }
+    this.#producer = new Producer({
+      read: (trackId, seq) => store.bytes(trackId, seq),
+      live: (from, to) => this.#levels.between(from, to),
+      onFound: (takeId, trackId, found) => this.#socket?.reportFound(takeId, trackId, found),
+    })
     this.#recorder = new Recorder({
       store,
       transport: httpTransport({ base: '', secret: (track) => secretOf(track.participantId) }),
@@ -83,10 +101,14 @@ export class Call {
         this.#isSlow = isSlow && this.takeId !== null
         this.#tellTrouble()
       },
+      onPiece: (track, chunk, bytes) => {
+        if (track.kind === 'mic') this.#producer.add(track, chunk, bytes)
+      },
       onTakeDone: (sessionId, takeId) => {
         // All of it is in, so what went wrong on the way no longer matters.
         for (const t of this.stuck.values()) if (t.takeId === takeId) this.stuck.delete(t.trackId)
-        void store.deleteTake(sessionId, takeId).catch(console.error)
+        // Some of it may still have to be looked at.
+        void (this.#checking.get(takeId) ?? Promise.resolve()).then(() => store.deleteTake(sessionId, takeId)).catch(console.error)
       },
     })
     this.#health = new CallHealth((hold) => this.#recorder.uploader.holdCam(hold))
@@ -106,7 +128,9 @@ export class Call {
       media: () => (this.joined ? this.media : null),
       isLive,
       onChange: (takeId) => {
+        if (this.takeId) this.#finishChecks(this.takeId)
         this.takeId = takeId
+        if (takeId) this.#listen()
         this.#isSlow = false
         this.#tellTrouble()
         if (takeId) this.#setTrouble(null)
@@ -196,7 +220,7 @@ export class Call {
       onState: (state) => {
         this.state = state
         if (state.ended) this.#hangUp()
-        void this.#follower.update(state)
+        void this.#follower.update(state).then(() => this.#tellChecked())
         void this.#rejoin()
         this.#onChange()
       },
@@ -267,6 +291,11 @@ export class Call {
     this.#socket?.command(type)
   }
 
+  /** The host can live with this moment. */
+  accept(moment: string): void {
+    this.#socket?.reportFine(moment)
+  }
+
   async save(track: TrackRecord): Promise<void> {
     const suggestedName = `${track.kind}_${track.trackId}.${track.mimeType.includes('mp4') ? 'mp4' : 'webm'}`
     const file = await openFile(suggestedName, track.sessionId)
@@ -276,6 +305,37 @@ export class Call {
     else if (missing.length === 0) this.#savedEarly.add(track.trackId)
     else this.hasGap = true
     this.#onChange()
+  }
+
+  /** Hears how loud everyone is, to compare it with what is saved. */
+  #listen(): void {
+    try {
+      this.#levels.start(() => this.clock.now(), () => this.media?.getAudioTracks()[0], () => (this.live.state === 'on' || this.#isAlone ? this.live.others.values() : undefined))
+    } catch (error) {
+      // The recording goes on, and there is less to compare.
+      console.error(error)
+    }
+  }
+
+  get #isAlone(): boolean {
+    return this.state?.people.filter((p) => p.connected).length === 1
+  }
+
+  #finishChecks(takeId: string): void {
+    this.#levels.stop()
+    const work: Promise<void> = this.#producer.finish(takeId).then((isAll) => {
+      if (!isAll) this.#unchecked.add(takeId)
+      if (this.#checking.get(takeId) === work) this.#checking.delete(takeId)
+      this.#tellChecked()
+    })
+    this.#checking.set(takeId, work)
+  }
+
+  /** Also for a take that this page had no part in, for example after a reload. Then there is nothing left to look at here. */
+  #tellChecked(): void {
+    const last = this.state?.take ? undefined : this.state?.takes.at(-1)
+    // An earlier take counts too, because the host is about to let people go.
+    if (last && this.takeId !== last.id && this.#checking.size === 0 && !this.#unchecked.has(last.id)) this.#socket?.reportChecked(last.id)
   }
 
   #remember(patch: Partial<Membership>): void {

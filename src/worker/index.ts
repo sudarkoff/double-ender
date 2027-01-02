@@ -109,6 +109,17 @@ async function hostRoute(request: Request, env: Env, path: string[]): Promise<Re
       return Response.json({})
     case 'GET stats':
       return Response.json({ people: accept(await session.stats()).people })
+    case 'GET clip': {
+      const query = new URL(request.url).searchParams
+      const [from, to] = ['from', 'to'].map((name) => Number(check(query.get(name), MS, name)))
+      return Response.json({ tracks: accept(await session.clip(from!, to!)).tracks })
+    }
+    case 'GET pieces/:id': {
+      const seq = Number(check(new URL(request.url).searchParams.get('seq'), SEQ, 'number'))
+      const object = await env.BUCKET.get(accept(await session.pieceKey(check(person, ID, 'track'), seq)).key)
+      if (!object) throw new HttpError(404, 'Not found')
+      return new Response(object.body, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, max-age=3600' } })
+    }
     case 'POST invites': {
       const { participantId, token } = accept(await session.invite(readText((await readJson(request)).name, 80, 'name')))
       return Response.json({ participantId, token: `${sessionId}.${token}` })

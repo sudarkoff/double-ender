@@ -4,7 +4,7 @@ import { describePerson, describeSession, guestScreen, joinNames, lengthText, mi
 
 const sam: Person = {
   id: 'p', role: 'guest', name: 'Sam', joined: true, connected: true, ready: true, headphones: true, trouble: null,
-  chunks: 0, stored: 0, done: true, storedToMs: null, link: 'abcd1234',
+  chunks: 0, stored: 0, done: true, storedToMs: null, checked: true, cutOff: false, link: 'abcd1234',
 }
 const line = (over: Partial<Person>, startedAtMs?: number) => {
   const { what, upload } = describePerson({ ...sam, ...over }, { take: startedAtMs === undefined ? null : { id: 't', startedAtMs } } as SessionState)
