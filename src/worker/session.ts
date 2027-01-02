@@ -446,9 +446,10 @@ export class Session extends DurableObject<Env> {
   }
 
   /** Deletes the session's files for good. It can be called again if it failed. */
-  async remove(): Promise<Answer> {
+  async remove(onlyEmpty = false): Promise<Answer> {
     const session = this.#session()
     if (!session.ok && session.status !== 410) return session
+    if (onlyEmpty && this.#sql.exec('SELECT 1 FROM takes LIMIT 1').toArray().length > 0) return refuse(409)
     this.#sql.exec('UPDATE session SET deleted = 1')
     for (const socket of this.#sockets()) this.#dismiss(socket, CLOSED.deleted)
     // The alarm finishes the job if this stops halfway, and catches uploads that were under way.

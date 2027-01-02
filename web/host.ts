@@ -129,22 +129,60 @@ function askForToken(): void {
   stage.show('token', () => message('calm', 'Sign in', wrong, form))
 }
 
+/** The button that deletes a session without takes. It asks first. */
+function deleteButton(s: Summary, onDeleted: () => void): HTMLElement {
+  const element = h('div', { className: 'tools' })
+  const remove = h('button', { type: 'button', className: 'quiet' })
+  const notice = h('span', { role: 'alert' })
+  const close = (text = '') => {
+    setText(notice, text)
+    element.classList.remove('asking')
+    element.replaceChildren(notice, remove)
+    remove.focus()
+  }
+  element.append(notice, remove)
+  if (s.takes.length > 0) {
+    asIcon(remove, 'remove', 'Can’t delete: this session has takes').disabled = true
+    return element
+  }
+  asIcon(remove, 'remove', `Delete ${s.title}`).onclick = () => {
+    // The harmless one of the two takes the place of the button that was pressed.
+    const keep = Object.assign(h('button', { type: 'button', className: 'quiet' }, 'Keep'), { onclick: () => close() })
+    element.classList.add('asking')
+    element.replaceChildren(h('span', {}, 'Delete it? Its links stop working.'), action('Delete', 'quiet', async () => {
+      await api(`/${s.sessionId}?only=empty`, 'DELETE')
+      onDeleted()
+    }, (error) => close(error instanceof HttpError && error.status === 409 ? 'It has a take now, so it stays.' : 'That didn’t work. Try again.')), keep)
+    keep.focus()
+  }
+  return element
+}
+
 function sessionList(sessions: Summary[]): Screen {
+  const empty = h('p', { className: 'lead', hidden: sessions.length > 0 }, 'Make a session for your first episode, then send your guest their link.')
+  const create = action('New session', 'main', () => stage.show('new', newSession), console.error)
   const rows = sessions.map((s) => {
     const { text, tone } = describeSession(s)
-    return h('li', {},
+    const row: HTMLElement = h('li', {},
       h('a', { href: `/host/${s.sessionId}` }, s.title),
       h('time', {}, sessionDate(s)),
       h('span', { className: 'length' }, s.takes.length > 0 && lengthText(totalLength(s.takes))),
-      h('span', { className: 'badge', data: { tone } }, text))
+      h('span', { className: 'badge', data: { tone } }, text),
+      deleteButton(s, () => {
+        const next = row.nextElementSibling ?? row.previousElementSibling
+        row.remove()
+        empty.hidden = next !== null
+        ;(next?.querySelector('a') ?? create).focus()
+      }))
+    return row
   })
   return {
     tone: 'calm',
     title: 'Sessions',
     element: h('main', {},
       h('div', { className: 'row between' }, h('h1', {}, 'Sessions'),
-        action('New session', 'main', () => stage.show('new', newSession), console.error)),
-      rows.length ? h('ul', { className: 'sessions' }, ...rows) : h('p', { className: 'lead' }, 'Make a session for your first episode, then send your guest their link.')),
+        create),
+      h('ul', { className: 'sessions' }, ...rows), empty),
   }
 }
 

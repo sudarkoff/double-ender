@@ -10,6 +10,7 @@ interface Props {
   maxLength?: number
   checked?: boolean
   disabled?: boolean
+  hidden?: boolean
   required?: boolean
   muted?: boolean
   autoplay?: boolean

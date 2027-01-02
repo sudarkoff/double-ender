@@ -52,7 +52,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .icon { width: 44px; padding: 0; display: grid; place-items: center; flex: none; }
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon:disabled { opacity: 0.3; }
-.tools { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
+.tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-left: auto; }
 /* Record and stop, as on a camera. */
 .round { flex: none; width: 96px; height: 96px; margin-left: 12px; padding: 7px; border: 5px solid var(--ink); border-radius: 50%; background: transparent; display: grid; place-items: center; }
 .round span { width: 100%; height: 100%; border-radius: 50%; background: var(--red); }
@@ -160,12 +160,16 @@ legend { padding: 0; }
 .sessions a { flex: 1 1 320px; font-size: 26px; font-weight: 700; overflow-wrap: anywhere; }
 .sessions time { flex: 0 0 190px; }
 .sessions .length { flex: 0 0 150px; }
-.sessions .length:empty { display: none; }
-.badge { flex: 0 0 210px; padding: 8px 14px; border-radius: 18px; text-align: center; font-size: 17px; font-weight: 700; background: #fff; color: var(--ink); }
-.badge[data-tone='uploading'] { background: var(--yellow); }
-.badge[data-tone='done'] { background: var(--green); color: #fff; }
-.badge[data-tone='recording'] { background: var(--burgundy); color: #fff; }
-.badge[data-tone='missing'] { background: var(--ink); color: #fff; }
+@media (max-width: 1100px) { .sessions .length:empty { display: none; } }
+/* The question fits on the line, with the harmless button where the icon was. */
+.sessions li:has(.asking) > :is(time, .length, .badge) { display: none; }
+/* Plain words with a dot, so that it doesn't look like something to press. */
+.badge { flex: 0 0 190px; display: flex; align-items: center; gap: 10px; }
+.badge::before { content: ''; flex: none; width: 12px; height: 12px; border: 2px solid var(--ink); border-radius: 50%; }
+.badge[data-tone='uploading']::before { background: var(--yellow); }
+.badge[data-tone='done']::before { border-color: var(--green); background: var(--green); }
+.badge[data-tone='missing'] { font-weight: 700; }
+.badge[data-tone='missing']::before { border-color: var(--red); background: var(--red); }
 .notice .quiet { flex: none; }
 .notice { padding: 14px 18px; border-radius: 12px; background: var(--ink); color: #fff; max-width: none; }
 .notice:empty { display: none; }

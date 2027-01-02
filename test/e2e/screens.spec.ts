@@ -559,3 +559,49 @@ test('a camera that slows down is told to the guest and the host, and a reload f
   // The reload may have cost the piece that was being recorded, but nothing else.
   await expect(host.getByText('The take is ready.')).toBeVisible({ timeout: 60 * SECONDS })
 })
+
+test('a session without takes can be deleted from the list, and one with a take can’t', async () => {
+  const { host, hostBrowser, sessionId } = await newSession()
+  await button(host, 'Join').click()
+  await expect(button(host, 'Record')).toBeEnabled()
+  const list = await openPage(hostBrowser, `${URL}/host`)
+  const mine = row(list, sessionId)
+  const remove = mine.getByRole('button', { name: 'Delete Automatic test' })
+  const before = (await remove.boundingBox())!
+  await remove.click()
+  await expect(mine.getByRole('button', { name: 'Keep' })).toBeFocused()
+  // Pressing twice by accident deletes nothing.
+  const keep = (await mine.getByRole('button', { name: 'Keep' }).boundingBox())!
+  expect([keep.y, keep.x + keep.width]).toEqual([before.y, before.x + before.width])
+  await snap(list, 'sessions-delete')
+  await mine.getByRole('button', { name: 'Keep' }).click()
+  await expect(remove).toBeFocused()
+  // The list is from before the take.
+  await record(host)
+  await remove.click()
+  await mine.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(mine).toContainText('It has a take now, so it stays.')
+  await host.waitForTimeout(5 * SECONDS)
+  await button(host, 'Stop').click()
+  await endCall(host)
+  await heading(host, 'Everything is here')
+  await list.reload()
+  await expect(mine.getByRole('button', { name: 'Can’t delete: this session has takes' })).toBeDisabled()
+
+  await button(list, 'New session').click()
+  await list.getByLabel('What is it about?').fill('A mistake')
+  await button(list, 'Create session').click()
+  await list.waitForURL(/\/host\/.+/)
+  const mistake = list.url().split('/').pop()!
+  await list.goto(`${URL}/host`)
+  await snap(list, 'sessions')
+  await row(list, mistake).getByRole('button', { name: 'Delete A mistake' }).click()
+  await row(list, mistake).getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(row(list, mistake)).toHaveCount(0)
+  await expect(mine).toBeVisible()
+  await list.reload()
+  await expect(mine).toBeVisible()
+  await expect(row(list, mistake)).toHaveCount(0)
+  await list.goto(`${URL}/host/${mistake}`)
+  await heading(list, 'This session was deleted')
+})

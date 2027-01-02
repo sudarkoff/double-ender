@@ -62,7 +62,7 @@ It asks for an address, your email address and a Cloudflare token, and gives you
 - **Picks up where it left off.** After a crash or a lost connection, opening the same link uploads whatever is missing.
 - **Tells your agent when it's ready.** When a recording is complete, a manifest appears in storage. It lists every file and when each one started, so your agent can line them up.
 
-Guests open a link. They don't install anything or create an account. You can add another guest in the middle of a call, as long as nothing is being recorded, and rename a session before or after you record it.
+Guests open a link. They don't install anything or create an account. You can add another guest in the middle of a call, as long as nothing is being recorded, and rename a session before or after you record it. A session without takes can be deleted from the list.
 
 | Before | After |
 | --- | --- |
